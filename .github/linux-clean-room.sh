@@ -66,4 +66,4 @@ if grep -qiE 'panicked|could not be loaded|error while loading' "$log"; then
     exit 1
 fi
 
-say "done: $(find lib -type f -name '*.so*' | wc -l) libraries travel, and the host was enough"
+say "done: $(ls lib | wc -l) files in lib/, and the host was enough"

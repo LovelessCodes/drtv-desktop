@@ -105,7 +105,11 @@ jobs:
       # nowhere else. This starts the packaged tarball on a clean image with a desktop's worth of
       # libraries, which is the list `HOST-LIBS.txt` promises the machine brings.
       - name: It starts on a machine that is not this one
-        run: docker run --rm -v "$PWD/${{ env.NAME }}.tar.gz:/tmp/app.tar.gz" ubuntu:24.04 ./.github/linux-clean-room.sh
+        run: |
+          docker run --rm \
+            -v "$PWD/${{ env.NAME }}.tar.gz:/tmp/app.tar.gz" \
+            -v "$PWD/.github/linux-clean-room.sh:/clean-room.sh" \
+            ubuntu:24.04 bash /clean-room.sh
 
       - uses: actions/upload-artifact@v7
         with:
