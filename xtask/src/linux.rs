@@ -207,10 +207,11 @@ fn patchelf(args: &[&str], file: &Path) -> Result<(), String> {
 /// which is not true of every entry: `libxcb-shape.so.0` is on it because `libavdevice.so.60` was
 /// linked against it, and a user who lacks it gets `error while loading shared libraries` before a
 /// window exists. Naming the object that declares each name turns that message into a diagnosis.
-fn audit(
-    binary: &Path,
-    closure: &BTreeMap<String, PathBuf>,
-) -> Result<(BTreeMap<String, BTreeSet<String>>, Vec<String>), String> {
+/// Each host soname with the shipped objects that declare it, and anything that was in neither
+/// place. Named because the audit's own signature is the sort that reads better as a word.
+type Findings = (BTreeMap<String, BTreeSet<String>>, Vec<String>);
+
+fn audit(binary: &Path, closure: &BTreeMap<String, PathBuf>) -> Result<Findings, String> {
     let lib = binary.parent().map(|dir| dir.join("lib")).unwrap_or_default();
     let mut files = vec![binary.to_path_buf()];
     files.extend(closure.keys().map(|name| lib.join(name)));
