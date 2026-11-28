@@ -440,7 +440,7 @@ checksum = "d8b14ccef22fc6f5a8f4d7d768562a182c04ce9a3b3157b91390b52ddfdf1a76"
 
 [[package]]
 name = "drtv-api"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "drtv-net",
  "serde",
@@ -450,7 +450,7 @@ dependencies = [
 
 [[package]]
 name = "drtv-app"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "drtv-api",
  "drtv-net",
@@ -470,7 +470,7 @@ dependencies = [
 
 [[package]]
 name = "drtv-desktop"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "drtv-app",
  "drtv-ui",
@@ -482,7 +482,7 @@ dependencies = [
 
 [[package]]
 name = "drtv-net"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -492,7 +492,7 @@ dependencies = [
 
 [[package]]
 name = "drtv-player"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "egui",
  "glow",
@@ -502,7 +502,7 @@ dependencies = [
 
 [[package]]
 name = "drtv-ui"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "drtv-api",
  "egui",
@@ -3528,7 +3528,7 @@ checksum = "e450f9b2ed1dff33c94c12589a87338689467b9c4f5d8a5710bd09a847d2c8a7"
 
 [[package]]
 name = "xtask"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "drtv-ui",
  "image",

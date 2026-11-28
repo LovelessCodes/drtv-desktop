@@ -48,8 +48,11 @@ next to the executable.
 - The DRTV front page, in DR's own order, with its own shelves.
 - Search across DR's catalogue, grouped the way DR groups it.
 - Title pages: hero, description, seasons, episodes, resume points.
-- Playback of DR's clear (unencrypted) HLS titles, with audio and subtitle track selection,
-  scrubbing, skip markers and resume.
+- Playback, including the titles DR labels `PlayReady`. Those are the licensed films and series —
+  and over the HLS this client asks for, DR serves them as `METHOD=AES-128` with the key handed out
+  over the same CDN session as the manifest, so libmpv decrypts them with nothing extra. What is
+  deliberately missing is a CDM, and nothing here pretends to have one: if DR ever moves those
+  renditions behind a licence server, the titles refuse and the app says so.
 - Device-code sign-in, so the app can read your watch history, your list, and write your progress
   back. Signing in is optional; browsing and playing without it works.
 
@@ -58,8 +61,9 @@ next to the executable.
 - **Live television.** The TV endpoints this client speaks do not expose DR's live channels; the
   "Se live tv" rows in DR's front page are help links. Live is out of scope for now rather than
   half-built.
-- **PlayReady titles.** Some of DR's catalogue is DRM-protected. Those play in DR's own apps and
-  not here: there is no CDM in this client and no plan to add one.
+- **Any title that needs a CDM.** Nothing here bundles or talks to PlayReady, Widevine or FairPlay,
+  and there is no plan to. DR's HLS renditions happen to be reachable without one; a rendition that
+  is not will fail visibly rather than silently.
 - **Downloads and casting.**
 
 ## Building

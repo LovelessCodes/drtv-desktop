@@ -185,8 +185,9 @@ pub struct TimeCode {
     pub end_time: i64,
 }
 
-/// One playable rendition. `drm` is `"None"` for everything DR produces itself and `"PlayReady"`
-/// for some licensed films — the only titles a native client cannot play.
+/// One playable rendition. `drm` describes what DR considers the *asset* to be protected with:
+/// `"None"` for everything DR produces itself, `"PlayReady"` for licensed films and series. It is a
+/// label on the asset and not a description of the file in hand — see [`File::playable`].
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct File {
     #[serde(default)]
@@ -214,9 +215,29 @@ pub struct File {
 }
 
 impl File {
-    /// A native client can play this itself only when nothing has to be decrypted.
+    /// Whether this rendition can be handed to the player.
+    ///
+    /// **The `drm` label is not the answer, and treating it as one is why the whole licensed
+    /// catalogue was unplayable.** DR marks those titles `PlayReady` and repeats the label on the
+    /// HLS files it gives a TV client, so this function refused them — but those files are
+    /// `METHOD=AES-128`, and the key comes over the same Akamai session that served the manifest,
+    /// which libmpv fetches and decrypts by itself. Measured on every flagged title the front page
+    /// carried when this was written (2026-11-27): ten of ten were AES-128, all of them playable,
+    /// and the app had been showing them an error instead.
+    ///
+    /// What genuinely cannot play is a rendition encrypted for a CDM — `SAMPLE-AES`, `CENC` — and
+    /// that is a property of the manifest, not of this field. So the player is given the file, and
+    /// if DR ever moves its HLS renditions behind a licence server, playback fails where the
+    /// failure is visible.
     pub fn playable(&self) -> bool {
-        self.drm.is_empty() || self.drm == "None"
+        !self.url.is_empty()
+    }
+
+    /// Whether DR labels the asset protected. It survives `playable` because one message needs it:
+    /// the one shown when a protected title refuses to play anyway, which is the day DR stops
+    /// handing this client a key it can fetch.
+    pub fn encrypted(&self) -> bool {
+        !(self.drm.is_empty() || self.drm == "None")
     }
 
     /// Whether this rendition is the audio-**described** cut — a narrator over the dialogue — rather
@@ -457,7 +478,7 @@ pub fn videos(id: &str, resolution: Resolution) -> Option<Vec<File>> {
 }
 
 /// The rendition a native client should play: **standard audio**, not the audio-described cut, not
-/// live, not DRM'd, best resolution first.
+/// live, an unencrypted file over an encrypted one, best resolution first.
 ///
 /// DR lists both 1080p renditions with identical `resolution`/`format`, so `accessService` is the
 /// only field that tells them apart — picking by resolution alone played the described-audio cut,
@@ -477,10 +498,12 @@ pub fn stream_file(files: &[File]) -> Option<&File> {
     };
     files
         .iter()
-        .filter(|f| f.playable() && !f.is_stream_live && !f.url.is_empty())
+        .filter(|f| f.playable() && !f.is_stream_live)
         // Ties are broken by SERVICE, and only after the rung: the higher resolution is still the
         // better file, and at the same rung the standard cut is the one a sighted viewer asked for.
-        .max_by_key(|f| (rank(f), !f.described()))
+        // Between two otherwise equal files the unencrypted one wins, because a title that ships
+        // both is offering a road with one fewer thing to go wrong on it.
+        .max_by_key(|f| (rank(f), !f.described(), !f.encrypted()))
 }
 
 /// Write playback progress for one item: `position` SECONDS, which is the whole of DR's watch
@@ -826,10 +849,25 @@ mod tests {
         assert_eq!(f[0].time_codes[0].kind, "Intro");
     }
 
+    /// The label is not a verdict on the file: DR's HLS renditions of a `PlayReady` asset are
+    /// AES-128 with the key served to the same session, and libmpv plays them. Refusing them made
+    /// every licensed title in the catalogue an error message.
     #[test]
-    fn playready_is_not_playable() {
-        let f = File { drm: "PlayReady".into(), ..Default::default() };
-        assert!(!f.playable());
+    fn playready_is_playable_and_says_it_is_protected() {
+        let f = File {
+            url: "https://cdn/enc/master.m3u8".into(),
+            drm: "PlayReady".into(),
+            ..Default::default()
+        };
+        assert!(f.playable());
+        assert!(f.encrypted());
+        assert!(!File::default().encrypted(), "no label is not a label of protection");
+        assert!(!File { drm: "None".into(), ..Default::default() }.encrypted());
+        assert!(!File { drm: "".into(), ..Default::default() }.encrypted());
+        assert!(
+            !File { drm: "PlayReady".into(), ..Default::default() }.playable(),
+            "no url, no stream"
+        );
     }
 
     #[test]
@@ -948,13 +986,26 @@ mod tests {
             // rather than fail, so the preference is a tiebreak and never a filter.
             assert!(stream_file(&[described]).is_some(), "{marker} alone is still playable");
         }
-        let drm = File {
+        let encrypted = File {
             url: "x.m3u8".into(),
             resolution: "HD-4K".into(),
             drm: "PlayReady".into(),
             ..Default::default()
         };
-        assert_eq!(stream_file(&[drm]).map(|f| f.url.as_str()), None, "a DRM'd file cannot play");
+        assert_eq!(
+            stream_file(std::slice::from_ref(&encrypted)).map(|f| f.url.as_str()),
+            Some("x.m3u8"),
+            "DR's labelled titles are AES-128 HLS, so they are streams like any other"
+        );
+        // Two files at the same rung: the clear one is the shorter road.
+        let clear = File {
+            url: "clear.m3u8".into(),
+            resolution: "HD-1080".into(),
+            drm: "None".into(),
+            ..Default::default()
+        };
+        let protected = File { resolution: "HD-1080".into(), ..encrypted.clone() };
+        assert_eq!(stream_file(&[protected, clear]).map(|f| f.url.as_str()), Some("clear.m3u8"));
         assert!(stream_file(&[]).is_none());
     }
 

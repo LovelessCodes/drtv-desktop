@@ -305,13 +305,10 @@ fn api_command(cmd: Cmd) -> Option<Msg> {
                 });
             };
             let Some(file) = api::stream_file(&files) else {
-                let drm = files.iter().any(|f| !f.playable());
-                let message = if drm {
-                    "Titlen er DRM-beskyttet (PlayReady) og kan ikke afspilles her"
-                } else {
-                    "Ingen afspilningsbar fil i svaret"
-                };
-                return Some(Msg::Stream { generation, result: Err(message.to_string()) });
+                return Some(Msg::Stream {
+                    generation,
+                    result: Err("Ingen afspilningsbar fil i svaret".to_string()),
+                });
             };
             Some(Msg::Stream {
                 generation,
