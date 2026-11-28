@@ -28,30 +28,7 @@ fi
 say "bundle"
 cargo xtask bundle
 
-# The tarball has to run for somebody who is not the build machine, so it is started here the way a
-# user starts it: unpacked where it lies, on a display that is not ours either.
-say "it opens a window and stays open"
-cd target/drtv-desktop-linux
-log="$(mktemp)"
-set +e
-xvfb-run -a --server-args="-screen 0 1440x900x24" ./drtv-desktop > "$log" 2>&1 &
-pid=$!
-sleep 15
-kill -0 "$pid" 2>/dev/null
-alive=$?
-kill "$pid" 2>/dev/null
-wait "$pid" 2>/dev/null
-set -e
-if [ "$alive" -ne 0 ]; then
-    echo "the app is not running; it said:" >&2
-    cat "$log" >&2
-    exit 1
-fi
-# A window that opened is a window that logged nothing worse than a warning.
-if grep -qiE 'panicked|could not be loaded|error while loading' "$log"; then
-    echo "the app started, but complained:" >&2
-    cat "$log" >&2
-    exit 1
-fi
-
-say "done: $(find lib -name '*.so*' | wc -l) libraries"
+# Opening a window here would prove the least interesting thing — this container has the `-dev`
+# packages, so a runtime library could be missing and still be found. `.github/linux-clean-room.sh`
+# is what starts the artifact on a machine that is not this one; this stage only has to produce it.
+say "done: $(find target/drtv-desktop-linux/lib -name '*.so*' | wc -l) libraries in target/drtv-desktop-linux"

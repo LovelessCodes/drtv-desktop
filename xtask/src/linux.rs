@@ -200,23 +200,29 @@ fn patchelf(args: &[&str], file: &Path) -> Result<(), String> {
 /// answers for the whole load: the host's `libgbm` pulls in the host's `libexpat`, and a check that
 /// counted those would refuse a tarball that is perfectly complete.
 ///
-/// Returns what the host is expected to bring, and what nobody was going to bring.
+/// Returns what the host is expected to bring — and **who asked for it** — and what nobody was
+/// going to bring.
+///
+/// The requester is kept because the list alone has been read as "these are all driver libraries",
+/// which is not true of every entry: `libxcb-shape.so.0` is on it because `libavdevice.so.60` was
+/// linked against it, and a user who lacks it gets `error while loading shared libraries` before a
+/// window exists. Naming the object that declares each name turns that message into a diagnosis.
 fn audit(
     binary: &Path,
     closure: &BTreeMap<String, PathBuf>,
-) -> Result<(BTreeSet<String>, Vec<String>), String> {
+) -> Result<(BTreeMap<String, BTreeSet<String>>, Vec<String>), String> {
     let lib = binary.parent().map(|dir| dir.join("lib")).unwrap_or_default();
     let mut files = vec![binary.to_path_buf()];
     files.extend(closure.keys().map(|name| lib.join(name)));
 
-    let mut host = BTreeSet::new();
+    let mut host: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     let mut unexplained = Vec::new();
     for file in &files {
+        let who = file.file_name().unwrap_or_default().to_string_lossy().into_owned();
         for name in needed(file)? {
             if host_owned(&name) {
-                host.insert(name);
+                host.entry(name).or_default().insert(who.clone());
             } else if !closure.contains_key(&name) {
-                let who = file.file_name().unwrap_or_default().to_string_lossy().into_owned();
                 unexplained
                     .push(format!("{who} needs {name}, which is in neither `lib/` nor the host"));
             }
@@ -232,21 +238,43 @@ fn audit(
 
 /// The list shipped beside the libraries, because the moment the app refuses to start is the moment
 /// this file is worth reading.
-fn host_libs(host: &BTreeSet<String>) -> String {
+fn host_libs(host: &BTreeMap<String, BTreeSet<String>>) -> String {
     let mut text = String::from(
-        "Libraries this build expects the machine to provide.\n\
+        "Libraries this build expects the machine to provide, and the file inside `lib/` that asks\n\
+         for each one.\n\
          \n\
          They are here because they are the machine's: the C library and its loader, the OpenGL\n\
          and Vulkan drivers, and the display server's client libraries. A copy inside `lib/` would\n\
-         be a copy that has to match a driver and a kernel it was not built against. Every desktop\n\
-         distribution ships all of them; a container that has none of them is not a desktop.\n\
+         be a copy that has to match a driver and a kernel it was not built against — two libxcb\n\
+         copies in one process is worse than none.\n\
+         \n\
+         A machine running a desktop has all of them already. The right-hand column is there for\n\
+         the machine that does not: it says which object stops the loader, so the missing package\n\
+         is a lookup rather than a guess.\n\
          \n",
     );
-    for name in host {
+    for (name, who) in host {
         text.push_str("  ");
         text.push_str(name);
+        let pad = 32usize.saturating_sub(name.len()).max(2);
+        text.push_str(&" ".repeat(pad));
+        text.push_str("<- ");
+        // `libc.so.6` is named by nearly every object in the closure, and a line of two hundred
+        // sonames is a line nobody reads.
+        let names: Vec<&str> = who.iter().map(String::as_str).collect();
+        text.push_str(&names.iter().take(3).copied().collect::<Vec<_>>().join(", "));
+        if names.len() > 3 {
+            text.push_str(&format!(" and {} more", names.len() - 3));
+        }
         text.push('\n');
     }
+    text.push_str(
+        "\n\
+         Run the binary from this directory and the loader names the first one it cannot find.\n\
+         On Debian and Ubuntu the xcb entries are one package each (`libxcb-shape0`,\n\
+         `libxcb-render0`), and everything on the left of the graphics driver is present on any\n\
+         machine that has ever drawn a window.\n",
+    );
     text
 }
 
@@ -288,7 +316,10 @@ fn desktop() -> String {
     )
 }
 
-fn running(closure: &BTreeMap<String, PathBuf>, host: &BTreeSet<String>) -> String {
+fn running(
+    closure: &BTreeMap<String, PathBuf>,
+    host: &BTreeMap<String, BTreeSet<String>>,
+) -> String {
     format!(
         "{APP} desktop — unofficial, not affiliated with DR.\n\
          \n\

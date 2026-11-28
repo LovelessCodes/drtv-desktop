@@ -101,6 +101,12 @@ jobs:
           sha256sum "$name.tar.gz" > "$name.tar.gz.sha256"
           echo "NAME=$name" >> "$GITHUB_ENV"
 
+      # The build container has every `-dev` package, so a missing runtime library hides there and
+      # nowhere else. This starts the packaged tarball on a clean image with a desktop's worth of
+      # libraries, which is the list `HOST-LIBS.txt` promises the machine brings.
+      - name: It starts on a machine that is not this one
+        run: docker run --rm -v "$PWD/${{ env.NAME }}.tar.gz:/tmp/app.tar.gz" ubuntu:24.04 ./.github/linux-clean-room.sh
+
       - uses: actions/upload-artifact@v7
         with:
           name: ${{ env.NAME }}
