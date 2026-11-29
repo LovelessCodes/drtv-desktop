@@ -112,7 +112,22 @@ fn caption(ui: &Ui, rect: Rect, art: Rect, card: &Card) {
     let subtitle = card.subtitle();
     let title_height = if subtitle.is_empty() { 35.0 } else { 19.0 };
 
-    let galley = painter.layout(card.tile_title(), theme::semibold(13.5), TEXT, title_width);
+    let galley = if subtitle.is_empty() {
+        painter.layout(card.tile_title(), theme::semibold(13.5), TEXT, title_width)
+    } else {
+        // A season is headed by its show's name, and a show can be called anything. One line, cut
+        // with an ellipsis where it runs out: the clip below would otherwise end a word mid-glyph,
+        // which reads as a bug rather than an abbreviation.
+        let font = theme::semibold(13.5);
+        let fitted = if painter.layout_no_wrap(card.tile_title(), font.clone(), TEXT).size().x
+            <= title_width
+        {
+            card.tile_title()
+        } else {
+            truncate(painter, &card.tile_title(), &font, title_width)
+        };
+        painter.layout_no_wrap(fitted, font, TEXT)
+    };
     // Two lines at most: the caption has a fixed height, and a third line would overlap the kicker.
     let clip = Rect::from_min_size(
         pos2(x, title_top),
@@ -144,6 +159,21 @@ fn caption(ui: &Ui, rect: Rect, art: Rect, card: &Card) {
                 TEXT_DIM,
             );
     }
+}
+
+/// `text`, cut back until it fits `width` with an ellipsis in place of what was dropped. Measured by
+/// laying the candidate out, because a font's advance widths are the only honest answer to "does
+/// this fit" and the corpus is Danish, not ASCII.
+fn truncate(painter: &egui::Painter, text: &str, font: &egui::FontId, width: f32) -> String {
+    let mut chars: Vec<char> = text.chars().collect();
+    while !chars.is_empty() {
+        chars.pop();
+        let candidate = format!("{}…", chars.iter().collect::<String>().trim_end());
+        if painter.layout_no_wrap(candidate.clone(), font.clone(), TEXT).size().x <= width {
+            return candidate;
+        }
+    }
+    "…".to_owned()
 }
 
 fn kicker_text(card: &Card) -> String {

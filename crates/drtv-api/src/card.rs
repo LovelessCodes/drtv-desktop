@@ -105,17 +105,20 @@ impl Card {
 
     /// The heading a tile draws above its kicker.
     ///
-    /// **For a season this is not the item's title, because DR does not give a season one.** Every
-    /// season of a show carries the show's own `title` — measured across every show the front page
-    /// offered, 18 seasons, 18 identical titles — so a row of them reads *Indefra med Anders
-    /// Agger* eight times over, with the only distinguishing field unused. The number is in
-    /// `seasonNumber`; `contextualTitle` looks like the answer and is not, being English ("Season
-    /// 1") and absent on newer seasons.
+    /// **For most seasons this is the show's name, because DR gives such a season no name of its
+    /// own**: the season item carries the show's `title` unchanged, so a row of them reads *Indefra
+    /// med Anders Agger* eight times over. Where DR *does* name the season it qualifies the same
+    /// title — *Hammerslag: 2015*, one season per year — and that is worth the space. Two shows also
+    /// repeat themselves after the colon (*Braceface: Braceface*), which is worth nothing at all.
+    /// The number that does distinguish them is `seasonNumber`, and it is [`Self::subtitle`].
     pub fn tile_title(&self) -> String {
-        if self.kind() == Kind::Season && self.season > 0 {
-            return format!("Sæson {}", self.season);
+        if self.kind() != Kind::Season {
+            return self.title.clone();
         }
-        self.title.clone()
+        match self.title.split_once(": ") {
+            Some((show, rest)) if show.trim() == rest.trim() => show.trim().to_owned(),
+            _ => self.title.clone(),
+        }
     }
 
     /// The line between a tile's heading and its kicker, for the cards where the heading cannot say
@@ -124,11 +127,25 @@ impl Card {
     /// **A season needs one, because its heading is a number.** "Sæson 3" says which one; the show's
     /// name — which is the season's `title`, see `tile_title` — says of what. Nothing else has a
     /// second line to add, so everything else returns nothing and keeps the taller title block.
+    /// The dim line under a heading, empty when a card has nothing to add. A season's is its
+    /// number: [`Self::tile_title`] carries the name, and this is the only line that tells eight
+    /// seasons of one show apart — unless the name already says it, which is what DR does to the
+    /// one-season-per-year shows (*Hammerslag: 2015*, then "Sæson 2015" a line below it).
     pub fn subtitle(&self) -> String {
-        match self.kind() {
-            Kind::Season if self.season > 0 => self.title.clone(),
-            _ => String::new(),
+        if self.kind() != Kind::Season || self.season <= 0 || self.names_its_number() {
+            return String::new();
         }
+        format!("Sæson {}", self.season)
+    }
+
+    /// Whether the heading already spells the season's number out — *Hammerslag: 2015* names both
+    /// the show and the season, and the tile does not need to say "Sæson 2015" underneath it.
+    fn names_its_number(&self) -> bool {
+        self.season > 0
+            && self
+                .tile_title()
+                .split(|c: char| !c.is_ascii_digit())
+                .any(|digits| digits.parse::<i64>() == Ok(self.season))
     }
 
     /// The years a card covers: a season's own span once the worker has measured it, else DR's
@@ -156,14 +173,22 @@ impl Card {
                 };
                 join(&number, self.released.as_deref().unwrap_or_default())
             }
-            // The number is the tile's heading and the show's name is its subtitle, so the kicker
-            // carries what a viewer chooses between: when it ran, and how long it is.
+            // The heading is the show's name and the subtitle the season's number, so the kicker
+            // carries what a viewer chooses between: when it ran, and how long it is. The year goes
+            // when its own name already said it — "2015", "Hammerslag: 2015" and "19 afsnit" is one
+            // number too many.
             Kind::Season => {
                 let length = match self.episode_count {
                     0 => String::new(),
                     n => format!("{n} afsnit"),
                 };
-                join(&self.years(), &length)
+                let years = self.years();
+                let years = if self.names_its_number() && years == self.season.to_string() {
+                    String::new()
+                } else {
+                    years
+                };
+                join(&years, &length)
             }
             _ => self.year.map(|y| y.to_string()).unwrap_or_default(),
         }
@@ -505,31 +530,72 @@ mod tests {
     /// season and the number only in `seasonNumber`, so the row read the same name eight times and
     /// never said which was which.
     #[test]
-    fn a_season_is_named_by_its_number_because_dr_names_it_by_the_show() {
+    fn a_season_is_headed_by_the_show_because_dr_gives_it_no_name_of_its_own() {
         let s = item(
             r#"{"id":"17914","type":"season","title":"Indefra med Anders Agger",
                 "seasonNumber":3,"episodeCount":10,"contextualTitle":"Season 3"}"#,
         );
         let c = card(&s, None);
         assert_eq!((c.season, c.episode), (3, 0), "the number belongs in the season slot");
-        assert_eq!(c.tile_title(), "Sæson 3");
+        assert_eq!(c.tile_title(), "Indefra med Anders Agger");
+        assert_eq!(c.subtitle(), "Sæson 3", "the number is the one line that differs");
         assert_eq!(c.kicker(), "10 afsnit");
         assert_eq!(c.title, "Indefra med Anders Agger", "the page title is still the show's");
     }
 
-    /// A show with no season number on the wire is the one case where the repeated title is still
-    /// the best heading available — better a stale name than an invented "Sæson 0".
+    /// **Some seasons do have a name, and DR spells it after the show's own**: *Hammerslag* is
+    /// one season per year, titled *Hammerslag: 2015*. Two others repeat the show after the colon
+    /// (*Braceface: Braceface*), which would read as a stutter on the tile.
+    #[test]
+    fn a_season_that_dr_did_name_keeps_the_name_and_drops_the_repetition() {
+        let named =
+            item(r#"{"id":"7482","type":"season","title":"Hammerslag: 2015","seasonNumber":2015}"#);
+        let c = card(&named, None);
+        assert_eq!(c.tile_title(), "Hammerslag: 2015");
+        assert_eq!(c.subtitle(), "", "the name already says 2015");
+
+        let repeated = item(
+            r#"{"id":"618740","type":"season","title":"Braceface: Braceface","seasonNumber":1}"#,
+        );
+        assert_eq!(card(&repeated, None).tile_title(), "Braceface");
+
+        // A show whose own name contains a colon is not a repetition, and is left alone.
+        let colon = item(
+            r#"{"id":"1","type":"season","title":"Sixty nine: Kronologien","seasonNumber":2}"#,
+        );
+        assert_eq!(card(&colon, None).tile_title(), "Sixty nine: Kronologien");
+    }
+
+    /// *Hammerslag* seasons 2017 and 2018, as DR sends them: the name states the year, and the
+    /// measured span either repeats it or adds a fact the name cannot hold.
+    #[test]
+    fn a_year_named_season_is_not_dated_twice() {
+        let one = item(
+            r#"{"id":"7482","type":"season","title":"Hammerslag: 2015","seasonNumber":2015,
+                "episodeCount":19,"releaseYear":2015}"#,
+        );
+        let c = Card { season_years: "2015".to_string(), ..card(&one, None) };
+        assert_eq!((c.tile_title(), c.subtitle()), ("Hammerslag: 2015".to_string(), String::new()));
+        assert_eq!(c.kicker(), "19 afsnit", "the name said 2015 already");
+
+        let over = Card { season_years: "2017-2018".to_string(), ..c.clone() };
+        assert_eq!(over.kicker(), "2017-2018 · 19 afsnit", "a span is a fact the name cannot hold");
+    }
+
+    /// A show with no season number on the wire is the one case where nothing tells two seasons
+    /// apart — better a stale name and no number than an invented "Sæson 0".
     #[test]
     fn a_season_without_a_number_falls_back_to_the_title_it_was_given() {
         let s = item(r#"{"id":"9","type":"season","title":"Noget"}"#);
         let c = card(&s, None);
         assert_eq!((c.season, c.episode), (0, 0));
         assert_eq!(c.tile_title(), "Noget");
+        assert_eq!(c.subtitle(), "");
         assert_eq!(c.kicker(), "");
     }
 
-    /// The season tile's three lines, from *Indefra med Anders Agger* sæson 3 as DR sends it:
-    /// heading "Sæson 3", the show's name under it, then the year and the length.
+    /// The season tile's three lines, from *Indefra med Anders Agger* sæson 3 as DR sends it: the
+    /// show's name, the season's number, then the year and the length.
     #[test]
     fn a_season_says_what_it_is_a_season_of_and_when_it_ran() {
         let s = item(
@@ -537,8 +603,8 @@ mod tests {
                 "seasonNumber":3,"episodeCount":10,"releaseYear":2015}"#,
         );
         let c = card(&s, None);
-        assert_eq!(c.tile_title(), "Sæson 3");
-        assert_eq!(c.subtitle(), "Indefra med Anders Agger");
+        assert_eq!(c.tile_title(), "Indefra med Anders Agger");
+        assert_eq!(c.subtitle(), "Sæson 3");
         assert_eq!(c.kicker(), "2015 · 10 afsnit");
         // A season that ran over New Year says so, once the worker has measured its episodes.
         let spanned = Card { season_years: "2025-2026".to_string(), ..c.clone() };
