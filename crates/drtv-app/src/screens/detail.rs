@@ -132,10 +132,16 @@ impl DrtvApp {
                                         &detail.episodes,
                                         160.0,
                                     );
+                                    // A season page's hero carries the show's name, so this is
+                                    // the only line that says which season these episodes are.
                                     ui.label(
-                                        RichText::new("Afsnit")
-                                            .font(theme::semibold(19.0))
-                                            .color(TEXT),
+                                        RichText::new(if detail.card.season > 0 {
+                                            format!("Afsnit i sæson {}", detail.card.season)
+                                        } else {
+                                            "Afsnit".to_string()
+                                        })
+                                        .font(theme::semibold(19.0))
+                                        .color(TEXT),
                                     );
                                     ui.add_space(6.0);
                                     let images = &self.images;

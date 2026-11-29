@@ -46,7 +46,7 @@ pub fn wide(ui: &mut Ui, card: &Card, images: &Lookup<'_>, width: f32) -> Respon
     let art = Rect::from_min_size(rect.min, vec2(width, art_height));
 
     let url = if !card.still.is_empty() { &card.still } else { &card.poster };
-    art_box(ui, art, images(url.as_str()), &card.title, card);
+    art_box(ui, art, images(url.as_str()), &card.tile_title(), card);
     caption(ui, rect, art, card);
 
     response.on_hover_cursor(CursorIcon::PointingHand).on_hover_ui(|ui| tooltip(ui, card))
@@ -106,7 +106,7 @@ fn caption(ui: &Ui, rect: Rect, art: Rect, card: &Card) {
     let title_top = art.bottom() + 8.0;
     let title_width = rect.width();
 
-    let galley = painter.layout(card.title.clone(), theme::semibold(13.5), TEXT, title_width);
+    let galley = painter.layout(card.tile_title(), theme::semibold(13.5), TEXT, title_width);
     // Two lines at most: the caption has a fixed height, and a third line would overlap the kicker.
     let clip =
         Rect::from_min_size(pos2(x, title_top), vec2(title_width, (galley.size().y).min(35.0)));

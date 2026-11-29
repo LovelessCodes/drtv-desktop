@@ -93,6 +93,21 @@ impl Card {
         if self.resume_ms <= 0 { 0 } else { self.resume_ms / 1000 }
     }
 
+    /// The heading a tile draws above its kicker.
+    ///
+    /// **For a season this is not the item's title, because DR does not give a season one.** Every
+    /// season of a show carries the show's own `title` — measured across every show the front page
+    /// offered, 18 seasons, 18 identical titles — so a row of them reads *Indefra med Anders
+    /// Agger* eight times over, with the only distinguishing field unused. The number is in
+    /// `seasonNumber`; `contextualTitle` looks like the answer and is not, being English ("Season
+    /// 1") and absent on newer seasons.
+    pub fn tile_title(&self) -> String {
+        if self.kind() == Kind::Season && self.season > 0 {
+            return format!("Sæson {}", self.season);
+        }
+        self.title.clone()
+    }
+
     /// The line under the title on a tile: `"S5:E31"` for an episode, the year for a film, the
     /// number of seasons for a show.
     pub fn kicker(&self) -> String {
@@ -103,7 +118,11 @@ impl Card {
             // above it is noise. The numbers are the part a viewer scans for.
             Kind::Episode if numbered => format!("S{}:E{}", self.season, self.episode),
             Kind::Episode => short_label(self.label.as_deref()),
-            Kind::Season if self.season > 0 => format!("Sæson {}", self.season),
+            // The number is the tile's heading, so the kicker carries what a viewer chooses
+            // between: how long the season is.
+            Kind::Season if self.season > 0 && self.episode_count > 0 => {
+                format!("{} afsnit", self.episode_count)
+            }
             _ => self.year.map(|y| y.to_string()).unwrap_or_default(),
         }
     }
@@ -355,7 +374,10 @@ pub fn numbering(item: &Item) -> (i64, i64) {
             let season = if item.season_number > 0 { item.season_number } else { labelled_season };
             (episode, season)
         }
-        Kind::Season => (item.season_number, 0),
+        // **`(season, 0)`, in the season slot.** The number was being returned as the EPISODE,
+        // which left `card.season` at 0 — so `kicker()` never answered "Sæson N" and a season page
+        // had no season to name. The two fields are in the order the whole file assumes.
+        Kind::Season => (0, item.season_number),
         _ => (0, 0),
     }
 }
@@ -418,6 +440,33 @@ mod tests {
             r#"{"id":"3","type":"episode","title":"Aften","seasonNumber":2026,"episodeNumber":162}"#,
         );
         assert_eq!((card(&i, None).season, card(&i, None).episode), (2026, 162));
+    }
+
+    /// A season of *Indefra med Anders Agger*, field for field: DR sends the show's title on every
+    /// season and the number only in `seasonNumber`, so the row read the same name eight times and
+    /// never said which was which.
+    #[test]
+    fn a_season_is_named_by_its_number_because_dr_names_it_by_the_show() {
+        let s = item(
+            r#"{"id":"17914","type":"season","title":"Indefra med Anders Agger",
+                "seasonNumber":3,"episodeCount":10,"contextualTitle":"Season 3"}"#,
+        );
+        let c = card(&s, None);
+        assert_eq!((c.season, c.episode), (3, 0), "the number belongs in the season slot");
+        assert_eq!(c.tile_title(), "Sæson 3");
+        assert_eq!(c.kicker(), "10 afsnit");
+        assert_eq!(c.title, "Indefra med Anders Agger", "the page title is still the show's");
+    }
+
+    /// A show with no season number on the wire is the one case where the repeated title is still
+    /// the best heading available — better a stale name than an invented "Sæson 0".
+    #[test]
+    fn a_season_without_a_number_falls_back_to_the_title_it_was_given() {
+        let s = item(r#"{"id":"9","type":"season","title":"Noget"}"#);
+        let c = card(&s, None);
+        assert_eq!((c.season, c.episode), (0, 0));
+        assert_eq!(c.tile_title(), "Noget");
+        assert_eq!(c.kicker(), "");
     }
 
     #[test]
