@@ -54,7 +54,13 @@ next to the executable.
   deliberately missing is a CDM, and nothing here pretends to have one: if DR ever moves those
   renditions behind a licence server, the titles refuse and the app says so.
 - Device-code sign-in, so the app can read your watch history, your list, and write your progress
-  back. Signing in is optional; browsing and playing without it works.
+  back. Signing in is optional; browsing and playing without it works. One row is the exception:
+  *Mest sete lige nu* is computed per profile and DR refuses it without a token, so it appears once
+  you are signed in.
+
+[`docs/dr-client.md`](docs/dr-client.md) records how DR's own television client asks for all of
+this — the endpoint templates, the parameter sets, and the one personal row that is not a list —
+because every such question is cheaper to answer there than by guessing.
 
 ## What it does not do
 
