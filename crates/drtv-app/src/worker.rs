@@ -267,6 +267,16 @@ fn api_command(cmd: Cmd) -> Option<Msg> {
                     })
                     .collect();
             card::fill_user_lists(&mut shelves, &owned, &watches);
+            // `Mest sete lige nu` and the rest of DR's own rows are not lists at all: the page only
+            // names them, and `/recommendations/{id}` — with the profile's token — is what fills
+            // them. Without a seat this asks nothing and the row is dropped with the other empties.
+            let personal: Vec<api::List> = card::pending_recommendations(&shelves)
+                .into_iter()
+                .filter_map(|id| api::recommendations(&id, &profile, &universe))
+                .collect();
+            if !personal.is_empty() {
+                card::fill_lists(&mut shelves, &personal, &watches);
+            }
             let pending = card::pending_list_ids(&shelves);
             if !pending.is_empty() {
                 let lists = api::lists(&pending, &universe);
@@ -335,6 +345,7 @@ fn api_command(cmd: Cmd) -> Option<Msg> {
                     title,
                     items: group.items.iter().map(|i| card::card(i, watches.get(&i.id))).collect(),
                     pending: false,
+                    recommendation: false,
                 });
             }
             Some(Msg::Search { generation, result: Ok(shelves) })

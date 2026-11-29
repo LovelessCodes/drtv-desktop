@@ -297,6 +297,9 @@ pub struct Shelf {
     /// The entry named a list instead of carrying items, and that list has not been fetched yet.
     /// Distinct from "carried items that were all filtered out", which must not be re-requested.
     pub pending: bool,
+    /// The row is DR's own, computed for this viewer rather than filled by an editor, and must be
+    /// asked for at `/recommendations/{id}` — `/lists` answers such an id with nothing at all.
+    pub recommendation: bool,
 }
 
 /// The whole front page, in DR's own order.
@@ -329,9 +332,20 @@ pub fn shelves(page: &api::Page, watches: &BTreeMap<String, Watch>) -> Vec<Shelf
         if title.is_empty() && items.is_empty() && !pending {
             continue;
         }
-        shelves.push(Shelf { id, title, items, pending });
+        let recommendation = is_recommendation(entry);
+        shelves.push(Shelf { id, title, items, pending, recommendation });
     }
     shelves
+}
+
+/// Whether a front-page entry is one of DR's **personal** rows.
+///
+/// DR ships two spellings of the same thing, and both are answered by `/recommendations/{id}` rather
+/// than `/lists`: the entry type `RecommendationEntry`, and an ordinary `ListEntry` whose list carries
+/// `customFields.UsecaseId`. *Mest sete lige nu* arrives as the first on the television page and as the
+/// second on the web page — and `/lists` returns neither, so the row was dropped as empty.
+fn is_recommendation(entry: &api::Entry) -> bool {
+    entry.kind == "RecommendationEntry" || entry.list.as_ref().is_some_and(api::List::personal)
 }
 
 /// Whether an item belongs on a poster shelf. DR mixes editorial entries into a list — `link` rows
@@ -344,7 +358,16 @@ fn wants_tile(item: &api::Item) -> bool {
 
 /// The ids of the shelves that name a list must be fetched with `/lists?ids=…`.
 pub fn pending_list_ids(shelves: &[Shelf]) -> Vec<String> {
-    shelves.iter().filter(|s| s.pending && is_numeric_list(&s.id)).map(|s| s.id.clone()).collect()
+    shelves
+        .iter()
+        .filter(|s| s.pending && !s.recommendation && is_numeric_list(&s.id))
+        .map(|s| s.id.clone())
+        .collect()
+}
+
+/// The ids of the shelves that must be fetched with `/recommendations/{id}` instead.
+pub fn pending_recommendations(shelves: &[Shelf]) -> Vec<String> {
+    shelves.iter().filter(|s| s.pending && s.recommendation).map(|s| s.id.clone()).collect()
 }
 
 fn is_numeric_list(id: &str) -> bool {
@@ -392,10 +415,11 @@ pub fn fill_user_lists(
 }
 
 /// Drop every shelf with nothing on it. A heading with no tiles under it is a promise the page
-/// cannot keep — but a list that legitimately has no items yet (`Min liste` before the first
-/// bookmark) must be dropped only AFTER it was asked, which is what "no longer pending" means.
+/// cannot keep — but **an unasked row is not an empty row**: a shelf still waiting for its items
+/// stays, and the shelf that comes back empty from its own request is dropped because answering it
+/// clears [`Shelf::pending`]. Filling one row must not delete the rows beside it.
 pub fn drop_empty(shelves: &mut Vec<Shelf>) {
-    shelves.retain(|s| !s.items.is_empty());
+    shelves.retain(|s| !s.items.is_empty() || s.pending);
 }
 
 /// Fill shelf items from a `/lists` reply, matching on list id.
@@ -739,6 +763,49 @@ mod tests {
         assert_eq!(user_list_path("559086"), None);
     }
 
+    /// **The one front-page row `/lists` could never fill.** *Mest sete lige nu* is a
+    /// `RecommendationEntry` on the television page and a `ListEntry` carrying a `UsecaseId` on the
+    /// web page; `/lists` answers both with `size: 0` and no items, which is how the row came to be
+    /// dropped as empty. `/recommendations/{id}` is the address that has it.
+    #[test]
+    fn a_personal_row_is_asked_for_recommendations_and_never_for_a_list() {
+        let page: api::Page = serde_json::from_str(
+            r#"{"entries":[
+                 {"type":"RecommendationEntry","title":"Mest sete lige nu",
+                  "list":{"id":"486316","size":12,"items":[]}},
+                 {"type":"list","title":"Jul",
+                  "list":{"id":"0ade9d81","size":9,
+                          "customFields":{"UsecaseId":"DRTV/production/FL_7/Forside/Mest_sete"}}},
+                 {"type":"list","title":"Fortsæt","list":{"id":"559086"}}
+               ]}"#,
+        )
+        .expect("page");
+        let mut shelves = shelves(&page, &BTreeMap::new());
+        assert_eq!(
+            pending_recommendations(&shelves),
+            vec!["486316".to_string(), "0ade9d81".to_string()],
+            "both spellings of a personal row go to the same endpoint"
+        );
+        assert_eq!(
+            pending_list_ids(&shelves),
+            vec!["559086".to_string()],
+            "an editorial list is still a list"
+        );
+
+        let answered: Vec<api::List> = serde_json::from_str(
+            r#"[{"id":"486316","size":2,"items":[
+                  {"id":"7132","type":"show","title":"Kontant"},
+                  {"id":"631342","type":"program","title":"Far til fire i byen"}]}]"#,
+        )
+        .expect("recommendations");
+        fill_lists(&mut shelves, &answered, &BTreeMap::new());
+        let row = shelves.iter().find(|s| s.id == "486316").expect("Mest sete lige nu");
+        assert_eq!(row.items.len(), 2);
+        assert_eq!(row.items[0].title, "Kontant");
+        assert!(!row.pending, "answered once, never asked again");
+        assert_eq!(pending_recommendations(&shelves), vec!["0ade9d81".to_string()]);
+    }
+
     #[test]
     fn a_filled_se_videre_keeps_its_place_and_an_empty_min_liste_disappears() {
         let page: api::Page = serde_json::from_str(
@@ -773,8 +840,33 @@ mod tests {
         )
         .expect("page");
         let mut shelves = shelves(&page, &BTreeMap::new());
-        fill_lists(&mut shelves, &[], &BTreeMap::new());
-        assert!(shelves.is_empty());
+        // Asked, and answered with nothing — `Min liste` before the first bookmark.
+        let answered: Vec<api::List> =
+            serde_json::from_str(r#"[{"id":"333","size":0,"items":[]}]"#).expect("lists");
+        fill_lists(&mut shelves, &answered, &BTreeMap::new());
+        assert!(shelves.is_empty(), "an answered, empty row is not a heading");
+    }
+
+    /// **Filling one row must not delete the rows beside it.** `fill_lists` ends by dropping empties,
+    /// and a row that has not been asked yet is empty in exactly the same way as one that answered
+    /// nothing — so the whole page used to collapse to whichever single row was fetched first.
+    #[test]
+    fn a_row_waiting_for_its_items_survives_its_neighbours_being_filled() {
+        let page: api::Page = serde_json::from_str(
+            r#"{"entries":[
+                 {"type":"list","title":"A","list":{"id":"111"}},
+                 {"type":"list","title":"B","list":{"id":"222"}}
+               ]}"#,
+        )
+        .expect("page");
+        let mut shelves = shelves(&page, &BTreeMap::new());
+        let first: Vec<api::List> = serde_json::from_str(
+            r#"[{"id":"111","size":1,"items":[{"id":"7","type":"program","title":"Z"}]}]"#,
+        )
+        .expect("lists");
+        fill_lists(&mut shelves, &first, &BTreeMap::new());
+        let titles: Vec<&str> = shelves.iter().map(|s| s.title.as_str()).collect();
+        assert_eq!(titles, vec!["A", "B"], "B was not asked, so B is not empty");
     }
 
     #[test]

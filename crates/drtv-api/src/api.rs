@@ -145,6 +145,23 @@ pub struct List {
     pub size: i64,
     #[serde(default)]
     pub items: Vec<Item>,
+    /// The list's own `customFields`. It is how DR marks a **personal** row: `UsecaseId` names the
+    /// use-case the row is computed for (`DRTV/production/FL_7/Forside/Mest_sete`).
+    #[serde(rename = "customFields", default)]
+    pub custom_fields: std::collections::BTreeMap<String, serde_json::Value>,
+}
+
+impl List {
+    /// Whether this is a row DR computes for the viewer instead of a list an editor filled.
+    ///
+    /// Such a row has no items of its own: `/lists` answers it with `size: 0` and an empty array,
+    /// and only [`recommendations`] can fill it.
+    pub fn personal(&self) -> bool {
+        self.custom_fields
+            .get("UsecaseId")
+            .and_then(|v| v.as_str())
+            .is_some_and(|id| !id.is_empty())
+    }
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -364,6 +381,49 @@ pub fn lists(ids: &[String], universe: &crate::auth::Universe) -> Vec<List> {
     let ids_ = ids.iter().map(|id| format!("{id}%7Cpage_size%3D{WHOLE_LIST}")).collect::<Vec<_>>();
     let url = format!("{}/lists?{}&ids={}", tv_api_base(), tv_params(universe), ids_.join("%2C"));
     get_url(&url).and_then(|body| serde_json::from_str(&body).ok()).unwrap_or_default()
+}
+
+/// How many items [`recommendations`] asks for. The endpoint validates the number (200 is refused
+/// with a 400) and the row itself is the real limit: *Mest sete lige nu* holds 35 items and answers
+/// the same 35 for every accepted request from 35 upwards.
+const RECOMMENDATION_LIMIT: usize = 100;
+
+/// One of the **personal** rows on the front page — *Mest sete lige nu* and its siblings.
+///
+/// The page only names these: the entry arrives with a `size`, no items, and either the type
+/// `RecommendationEntry` or a list carrying `customFields.UsecaseId`. `/lists` is the wrong address
+/// for one — it answers `size: 0` and an empty array, which is why this row was missing from the app
+/// for so long — and the right one is `/recommendations/{id}`, which the television client itself
+/// calls (its bundle builds exactly this URL) and which **requires the profile's token**: without one
+/// DR answers 401, so this is the one front-page row a signed-out viewer cannot have.
+///
+/// `id` is the row's own list id; `content_id` (the anchor item the row is computed against) is left
+/// out, as the television client does on the front page, where there is no anchor.
+pub fn recommendations(
+    id: &str,
+    profile_token: &str,
+    universe: &crate::auth::Universe,
+) -> Option<List> {
+    if id.is_empty() || profile_token.is_empty() {
+        return None;
+    }
+    let url = format!(
+        "{}/recommendations/{id}?{}&sub=Registered&item_limit={RECOMMENDATION_LIMIT}",
+        tv_api_base(),
+        tv_params(universe)
+    );
+    let headers = vec![
+        format!("User-Agent: {UA}"),
+        format!("Authorization: Bearer {profile_token}"),
+        "Origin: https://www.dr.dk".to_string(),
+        "Referer: https://www.dr.dk/drtv/".to_string(),
+        "Accept: application/json".to_string(),
+    ];
+    let resp = drtv_net::get(&url, &headers).ok()?;
+    if !resp.ok() {
+        return None;
+    }
+    serde_json::from_slice(&resp.body).ok()
 }
 
 fn get_url(url: &str) -> Option<String> {
