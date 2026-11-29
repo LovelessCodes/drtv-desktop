@@ -138,6 +138,11 @@ pub struct List {
     pub title: String,
     #[serde(default)]
     pub path: String,
+    /// How many items the list holds, as DR declares it. `-1` for a user list, which is not a list
+    /// of a known length. The page reply inlines only the first few items of each list, so this is
+    /// the only way to tell a twelve-item shelf from the first twelve of a hundred and thirty-four.
+    #[serde(default)]
+    pub size: i64,
     #[serde(default)]
     pub items: Vec<Item>,
 }
@@ -324,11 +329,21 @@ fn tv_params(universe: &crate::auth::Universe) -> String {
     format!("{TV_PARAMS}&segments={}", universe.segments.replace(',', "%2C"))
 }
 
+/// How many items of each list DR will inline in the page reply. The endpoint refuses 120 and
+/// accepts 100, so this is the ceiling rather than a preference — and the three lists it inlines sit
+/// at the top of the page, where a hand-picked row of twelve is the norm.
+const INLINE_PAGE: usize = 100;
+
+/// How many items [`lists`] asks for. There is no cap here (`page_size=500` is answered in full),
+/// and DR's longest front-page row is *Populære dokumentarer* at 134 titles — so this is "the whole
+/// list", chosen to be past anything DR currently publishes rather than at a round number.
+const WHOLE_LIST: usize = 500;
+
 /// The television front page: nineteen entries in DR's own order (`Se videre`, `Mest sete lige
 /// nu`, `Nye programmer`, `Nyheder`, `Filmfavoritter`, …). Items arrive separately via [`lists`].
 pub fn home(universe: &crate::auth::Universe) -> Option<Page> {
     let url = format!(
-        "{}/page?{}&list_page_size=24&max_list_prefetch=3&path={}&sub=Registered",
+        "{}/page?{}&list_page_size={INLINE_PAGE}&max_list_prefetch=3&path={}&sub=Registered",
         tv_api_base(),
         tv_params(universe),
         percent_encode_path(&universe.path)
@@ -336,13 +351,18 @@ pub fn home(universe: &crate::auth::Universe) -> Option<Page> {
     serde_json::from_str(&get_url(&url)?).ok()
 }
 
-/// One round trip for several lists at once, exactly as the app asks it: `ids=<id>|page_size=24,…`.
+/// One round trip for several lists at once, exactly as the app asks it: `ids=<id>|page_size=<n>,…`.
+///
+/// **The size is the whole point.** At `page_size=24` — the television client's own default, and
+/// what this asked for until a shelf was noticed to stop at twenty-four — *Populære dokumentarer*
+/// arrived as 24 of its 134 titles and the shelf simply ended. The row scrolls sideways, so there
+/// is no "next page" to reach for: whatever the reply leaves out is missing from the app.
 pub fn lists(ids: &[String], universe: &crate::auth::Universe) -> Vec<List> {
     if ids.is_empty() {
         return Vec::new();
     }
-    let ids = ids.iter().map(|id| format!("{id}%7Cpage_size%3D24")).collect::<Vec<_>>().join("%2C");
-    let url = format!("{}/lists?{}&ids={ids}", tv_api_base(), tv_params(universe));
+    let ids_ = ids.iter().map(|id| format!("{id}%7Cpage_size%3D{WHOLE_LIST}")).collect::<Vec<_>>();
+    let url = format!("{}/lists?{}&ids={}", tv_api_base(), tv_params(universe), ids_.join("%2C"));
     get_url(&url).and_then(|body| serde_json::from_str(&body).ok()).unwrap_or_default()
 }
 

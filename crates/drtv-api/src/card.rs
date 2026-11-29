@@ -320,7 +320,12 @@ pub fn shelves(page: &api::Page, watches: &BTreeMap<String, Watch>) -> Vec<Shelf
         // itself draws without a heading.
         let title = entry.title.clone();
         let id = source.map(|l| l.id.clone()).unwrap_or_else(|| entry.title.clone());
-        let pending = source.is_some_and(|list| list.items.is_empty());
+        // A list is fetched separately unless the reply already carried all of it. "Has no items"
+        // was the original test, and it left any list DR inlined *partly* — twenty-four of
+        // forty-two — as a shelf that simply stopped at twenty-four.
+        let pending = source.is_some_and(|list| {
+            list.items.is_empty() || (list.size > 0 && (list.items.len() as i64) < list.size)
+        });
         if title.is_empty() && items.is_empty() && !pending {
             continue;
         }
@@ -686,6 +691,30 @@ mod tests {
         assert_eq!(fetched.items.len(), 1);
         assert_eq!(fetched.items[0].title, "Z");
         assert!(pending_list_ids(&shelves).is_empty());
+    }
+
+    /// **A shelf DR inlined halfway is still a shelf to fetch.** `Populære dokumentarer` holds 134
+    /// titles and arrives with the first twenty-four; the row scrolls sideways, so the other 110
+    /// were simply never reachable. The list's declared `size` is what tells "twelve items" from
+    /// "the first twelve of a hundred and thirty-four".
+    #[test]
+    fn a_list_the_page_only_gave_part_of_is_asked_for_whole() {
+        let page: api::Page = serde_json::from_str(
+            r#"{"entries":[
+                 {"type":"list","title":"Populære dokumentarer",
+                  "list":{"id":"273805","size":134,"items":[{"id":"1","type":"program","title":"A"}]}},
+                 {"type":"list","title":"Hand-picked",
+                  "list":{"id":"222","size":1,"items":[{"id":"9","type":"program","title":"Y"}]}}
+               ]}"#,
+        )
+        .expect("page");
+        let shelves = shelves(&page, &BTreeMap::new());
+        assert_eq!(
+            pending_list_ids(&shelves),
+            vec!["273805".to_string()],
+            "only the list that came up short is fetched again"
+        );
+        assert!(!shelves[1].pending, "a complete inline list is already whole");
     }
 
     #[test]
