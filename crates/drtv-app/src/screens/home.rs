@@ -4,7 +4,7 @@ use drtv_api::card::Card;
 use egui::{RichText, Ui};
 
 use crate::app::{DrtvApp, Load, Route};
-use crate::screens::{prefetch, tile_width};
+use crate::screens::{poster_pixels, tile_width};
 use drtv_ui::{theme, widgets};
 
 impl DrtvApp {
@@ -22,18 +22,19 @@ impl DrtvApp {
             }
             Load::Ready(shelves) => {
                 let tile = tile_width(ui.available_width());
-                prefetch(&mut self.images, &self.workers, shelves, tile);
                 let mut opened: Option<Card> = None;
                 egui::ScrollArea::vertical().id_salt("home").auto_shrink([false, false]).show(
                     ui,
                     |ui| {
+                        // Built inside the scroll area so the borrow of the cache ends with the
+                        // frame's painting, before the click below is allowed to change the route.
+                        let (w, h) = poster_pixels(tile);
+                        let lookup = self.images.lookup(&self.workers, w, h);
                         ui.add_space(4.0);
                         for shelf in shelves {
                             if shelf.title.is_empty() && shelf.items.is_empty() {
                                 continue;
                             }
-                            let images = &self.images;
-                            let lookup = |url: &str| images.get(url);
                             widgets::shelf(ui, shelf, &lookup, tile, &mut |card| {
                                 opened = Some(card.clone());
                             });

@@ -32,7 +32,7 @@ pub fn poster(ui: &mut Ui, card: &Card, images: &Lookup<'_>, width: f32) -> Resp
     let art = Rect::from_min_size(rect.min, vec2(width, art_height));
 
     let url = if !card.poster.is_empty() { &card.poster } else { &card.still };
-    art_box(ui, art, images(url.as_str()), &card.title, card);
+    art_box(ui, art, url, images, &card.title, card);
     caption(ui, rect, art, card);
 
     response.on_hover_cursor(CursorIcon::PointingHand).on_hover_ui(|ui| tooltip(ui, card))
@@ -46,7 +46,7 @@ pub fn wide(ui: &mut Ui, card: &Card, images: &Lookup<'_>, width: f32) -> Respon
     let art = Rect::from_min_size(rect.min, vec2(width, art_height));
 
     let url = if !card.still.is_empty() { &card.still } else { &card.poster };
-    art_box(ui, art, images(url.as_str()), &card.tile_title(), card);
+    art_box(ui, art, url, images, &card.tile_title(), card);
     caption(ui, rect, art, card);
 
     response.on_hover_cursor(CursorIcon::PointingHand).on_hover_ui(|ui| tooltip(ui, card))
@@ -55,9 +55,14 @@ pub fn wide(ui: &mut Ui, card: &Card, images: &Lookup<'_>, width: f32) -> Respon
 /// The art itself: the image (cover-cropped) or, when there is none yet, a placeholder carrying the
 /// first letter of the title. Both are drawn inside the same rounded rectangle so a shelf does not
 /// reflow as pictures arrive.
-fn art_box(ui: &Ui, art: Rect, texture: Option<egui::TextureHandle>, title: &str, card: &Card) {
+///
+/// **The picture is asked for here, and only when it is on screen.** Every tile in a row is laid out
+/// whether or not the row is scrolled to it, so asking at the door would download a whole shelf to
+/// draw the five posters the window can hold — and DR's longest row is 134 titles.
+fn art_box(ui: &Ui, art: Rect, url: &str, images: &Lookup<'_>, title: &str, card: &Card) {
     let painter = ui.painter();
     let radius = RADIUS;
+    let texture = if ui.is_rect_visible(art) { images(url) } else { None };
 
     match texture {
         Some(texture) => {

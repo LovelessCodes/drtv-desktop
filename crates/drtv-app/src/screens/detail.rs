@@ -12,7 +12,7 @@ use egui::{
 };
 
 use crate::app::{DrtvApp, Load, Route};
-use crate::screens::{prefetch_wide, tile_width};
+use crate::screens::{tile_width, wide_pixels};
 use crate::worker::Cmd;
 
 impl DrtvApp {
@@ -63,12 +63,6 @@ impl DrtvApp {
                             |ui| {
                                 let tile = tile_width(ui.available_width());
                                 if !detail.seasons.is_empty() {
-                                    prefetch_wide(
-                                        &mut self.images,
-                                        &self.workers,
-                                        &detail.seasons,
-                                        (tile * 1.4).clamp(180.0, 300.0),
-                                    );
                                     ui.add_space(4.0);
                                     ui.label(
                                         RichText::new("Sæsoner")
@@ -76,8 +70,8 @@ impl DrtvApp {
                                             .color(TEXT),
                                     );
                                     ui.add_space(8.0);
-                                    let images = &self.images;
-                                    let lookup = |url: &str| images.get(url);
+                                    let (w, h) = wide_pixels((tile * 1.4).clamp(180.0, 300.0));
+                                    let lookup = self.images.lookup(&self.workers, w, h);
                                     ui.horizontal_wrapped(|ui| {
                                         ui.spacing_mut().item_spacing = vec2(14.0, 14.0);
                                         for season in &detail.seasons {
@@ -91,12 +85,6 @@ impl DrtvApp {
                                 }
 
                                 if !siblings.is_empty() {
-                                    prefetch_wide(
-                                        &mut self.images,
-                                        &self.workers,
-                                        &siblings,
-                                        160.0,
-                                    );
                                     ui.label(
                                         RichText::new(if detail.card.season > 0 {
                                             format!("Afsnit i sæson {}", detail.card.season)
@@ -107,8 +95,8 @@ impl DrtvApp {
                                         .color(TEXT),
                                     );
                                     ui.add_space(6.0);
-                                    let images = &self.images;
-                                    let lookup = |url: &str| images.get(url);
+                                    let (w, h) = wide_pixels(160.0);
+                                    let lookup = self.images.lookup(&self.workers, w, h);
                                     for episode in &siblings {
                                         if episode_row(
                                             ui,
@@ -126,12 +114,6 @@ impl DrtvApp {
                                 }
 
                                 if !detail.episodes.is_empty() {
-                                    prefetch_wide(
-                                        &mut self.images,
-                                        &self.workers,
-                                        &detail.episodes,
-                                        160.0,
-                                    );
                                     // A season page's hero carries the show's name, so this is
                                     // the only line that says which season these episodes are.
                                     ui.label(
@@ -144,8 +126,8 @@ impl DrtvApp {
                                         .color(TEXT),
                                     );
                                     ui.add_space(6.0);
-                                    let images = &self.images;
-                                    let lookup = |url: &str| images.get(url);
+                                    let (w, h) = wide_pixels(160.0);
+                                    let lookup = self.images.lookup(&self.workers, w, h);
                                     for episode in &detail.episodes {
                                         if episode_row(
                                             ui,

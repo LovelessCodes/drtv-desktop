@@ -12,7 +12,7 @@ use drtv_ui::{icons, widgets};
 use egui::{Align, Layout, Rect, RichText, Sense, Ui, UiBuilder, pos2, vec2};
 
 use crate::app::{DrtvApp, Load};
-use crate::screens::{prefetch, tile_width};
+use crate::screens::{poster_pixels, tile_width};
 use crate::worker::Cmd;
 
 const DEBOUNCE: Duration = Duration::from_millis(320);
@@ -47,16 +47,17 @@ impl DrtvApp {
                 }
                 Load::Ready(shelves) => {
                     let tile = tile_width(ui.available_width());
-                    prefetch(&mut self.images, &self.workers, shelves, tile);
                     let term = self.search.term.trim().to_string();
                     egui::ScrollArea::vertical()
                         .id_salt("search")
                         .auto_shrink([false, false])
                         .show(ui, |ui| {
+                            // Inside, so the borrow of the cache ends with the painting and the
+                            // click below can still change the route.
+                            let (w, h) = poster_pixels(tile);
+                            let lookup = self.images.lookup(&self.workers, w, h);
                             ui.add_space(2.0);
                             for shelf in shelves {
-                                let images = &self.images;
-                                let lookup = |url: &str| images.get(url);
                                 widgets::shelf(ui, shelf, &lookup, tile, &mut |card| {
                                     opened = Some(card.clone());
                                 });

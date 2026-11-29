@@ -7,11 +7,6 @@ mod home;
 mod player;
 mod search;
 
-use drtv_api::card::Shelf;
-
-use crate::images::ImageCache;
-use crate::worker::Workers;
-
 /// The width a portrait tile takes at this window size: six across at 1440, never wider than a
 /// poster's native 2:3 crop, never so narrow that a Danish title wraps into three lines.
 pub fn tile_width(available: f32) -> f32 {
@@ -21,27 +16,13 @@ pub fn tile_width(available: f32) -> f32 {
     width.clamp(132.0, 226.0)
 }
 
-/// Ask for every poster on the page, once. The cache dedupes, so this is a hash lookup per card per
-/// frame — cheap enough that the UI needs no notion of visibility.
-fn prefetch(images: &mut ImageCache, workers: &Workers, shelves: &[Shelf], tile: f32) {
-    let (w, h) = ((tile * 2.0) as u32, (tile * 3.0) as u32);
-    for shelf in shelves {
-        for card in &shelf.items {
-            let url = if !card.poster.is_empty() { &card.poster } else { &card.still };
-            images.want(workers, url, w, h);
-        }
-    }
+/// The pixels a portrait tile draws, doubled for a retina screen. A tile asks for its own art as it
+/// paints, so this is the size, not a manifest of what to download.
+pub fn poster_pixels(tile: f32) -> (u32, u32) {
+    ((tile * 2.0) as u32, (tile * 3.0) as u32)
 }
 
-fn prefetch_wide(
-    images: &mut ImageCache,
-    workers: &Workers,
-    cards: &[drtv_api::card::Card],
-    width: f32,
-) {
-    let (w, h) = ((width * 2.0) as u32, (width * 2.0 / 16.0 * 9.0) as u32);
-    for card in cards {
-        let url = if !card.still.is_empty() { &card.still } else { &card.poster };
-        images.want(workers, url, w, h);
-    }
+/// The same, for a 16:9 still: an episode row or a season tile.
+pub fn wide_pixels(width: f32) -> (u32, u32) {
+    ((width * 2.0) as u32, (width * 2.0 / 16.0 * 9.0) as u32)
 }

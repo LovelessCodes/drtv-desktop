@@ -4,17 +4,22 @@
 //! keeps the decoded texture. Eviction is by insertion order: the app is a browser with one screen
 //! in front at a time, and a texture that scrolled off a shelf five minutes ago is the one to drop.
 
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet, VecDeque};
 
 use crate::worker::{Cmd, Workers};
 
 pub struct ImageCache {
     textures: HashMap<String, egui::TextureHandle>,
-    started: HashSet<String>,
+    /// In flight, and dead. Both live behind a cell because the tile asks for its art **while it
+    /// paints** — where the borrow is shared, and where the answer is "does this rectangle need a
+    /// picture at all". A shelf can hold 134 titles; eagerly requesting every row on the page was
+    /// how the whole front page used to be downloaded to show six of it.
+    started: RefCell<HashSet<String>>,
     /// URLs that already failed once. Retrying them every frame would be a request storm.
-    dead: HashSet<String>,
-    /// Insertion order, oldest first. The bound is generous: a shelf is 24 posters, and four
-    /// screens of history is still less than 30 MB of texture.
+    dead: RefCell<HashSet<String>>,
+    /// Insertion order, oldest first. The bound is generous: a screen holds about 30 posters, and
+    /// ten screens of history is still less than 30 MB of texture.
     order: VecDeque<String>,
     limit: usize,
 }
@@ -23,8 +28,8 @@ impl ImageCache {
     pub fn new() -> Self {
         Self {
             textures: HashMap::new(),
-            started: HashSet::new(),
-            dead: HashSet::new(),
+            started: RefCell::new(HashSet::new()),
+            dead: RefCell::new(HashSet::new()),
             order: VecDeque::new(),
             limit: 300,
         }
@@ -40,23 +45,38 @@ impl ImageCache {
 
     /// Ask a worker for `url` at the pixels the tile will draw, unless it is already here or on its
     /// way. Called for every visible card every frame, so it must stay a hash lookup.
-    pub fn want(&mut self, workers: &Workers, url: &str, width: u32, height: u32) {
-        if url.is_empty()
-            || self.textures.contains_key(url)
-            || self.started.contains(url)
-            || self.dead.contains(url)
-        {
+    pub fn want(&self, workers: &Workers, url: &str, width: u32, height: u32) {
+        if url.is_empty() || self.textures.contains_key(url) || self.dead.borrow().contains(url) {
+            return;
+        }
+        let mut started = self.started.borrow_mut();
+        if started.contains(url) {
             return;
         }
         if workers.images().send(Cmd::Image { url: url.to_string(), width, height }).is_ok() {
-            self.started.insert(url.to_string());
+            started.insert(url.to_string());
+        }
+    }
+
+    /// The lookup a screen hands its tiles: ask for the art, then answer with whatever is here. The
+    /// asking is what makes art lazy — a tile that is scrolled out of view is never painted, so it
+    /// never asks, and a row of 134 posters costs the six the window shows.
+    pub fn lookup<'a>(
+        &'a self,
+        workers: &'a Workers,
+        width: u32,
+        height: u32,
+    ) -> impl Fn(&str) -> Option<egui::TextureHandle> + 'a {
+        move |url: &str| {
+            self.want(workers, url, width, height);
+            self.get(url)
         }
     }
 
     /// A decoded image from a worker. Uploading is the UI thread's job; that is the only place the
     /// egui context may be touched.
     pub fn insert(&mut self, ctx: &egui::Context, url: &str, image: egui::ColorImage) {
-        self.started.remove(url);
+        self.started.borrow_mut().remove(url);
         let name = format!("art:{url}");
         let texture = ctx.load_texture(name, image, egui::TextureOptions::LINEAR);
         self.textures.insert(url.to_string(), texture);
@@ -65,7 +85,7 @@ impl ImageCache {
             if let Some(evicted) = self.order.pop_front()
                 && self.textures.remove(&evicted).is_some()
             {
-                self.started.remove(&evicted);
+                self.started.borrow_mut().remove(&evicted);
             }
         }
     }
@@ -73,9 +93,9 @@ impl ImageCache {
     /// A URL that failed stays failed for this session: retrying a 404 on every frame is how a UI
     /// turns into a request storm. The tile draws its placeholder instead.
     pub fn failed(&mut self, url: &str) {
-        self.started.remove(url);
+        self.started.borrow_mut().remove(url);
         self.textures.remove(url);
-        self.dead.insert(url.to_string());
+        self.dead.borrow_mut().insert(url.to_string());
         tracing::debug!("artwork unavailable: {url}");
     }
 }
