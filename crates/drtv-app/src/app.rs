@@ -4,10 +4,12 @@
 //! `impl` blocks on it. Anything slow happens on a worker thread and arrives as a [`worker::Msg`];
 //! the UI thread never blocks, so a slow network only ever shows a spinner.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use drtv_api::auth;
-use drtv_api::card::{Card, Detail, Shelf};
+use drtv_api::card::{Card, Detail, Kind, Shelf};
+use drtv_api::date;
 use egui::{Align, Layout, RichText, Stroke, Ui};
 use std::time::{Duration, Instant};
 
@@ -92,6 +94,11 @@ pub struct Playback {
     pub muted: bool,
 }
 
+/// How many seasons a page will read to date its tiles. A show with more seasons than this keeps
+/// DR's own `releaseYear` on the rest: eight requests is a page that fills in, eighty is a page that
+/// is still filling in when the viewer leaves.
+const SEASON_READS: usize = 16;
+
 pub struct DrtvApp {
     pub(crate) route: Route,
     pub(crate) history: Vec<Route>,
@@ -101,6 +108,9 @@ pub struct DrtvApp {
     pub(crate) detail: Load<Detail>,
     /// The other episodes of the season an episode belongs to. Empty for everything else.
     pub(crate) siblings: Load<Detail>,
+    /// Season id → the years its episodes span (possibly empty: "asked, DR states none"). Kept for
+    /// the session so going back to a show does not re-read eight seasons to redraw the same tiles.
+    pub(crate) season_years: BTreeMap<String, String>,
     pub(crate) search: SearchState,
     pub(crate) account: AccountState,
     pub(crate) playback: Option<Playback>,
@@ -139,6 +149,7 @@ impl DrtvApp {
             home: Load::Loading,
             detail: Load::Loading,
             siblings: Load::Loading,
+            season_years: BTreeMap::new(),
             search: SearchState {
                 term: String::new(),
                 load: Load::Loading,
@@ -223,6 +234,34 @@ impl DrtvApp {
         local(&mut detail.card);
         for episode in &mut detail.episodes {
             local(episode);
+        }
+    }
+
+    /// Date each season tile, and ask the worker about the ones this session has not read yet.
+    ///
+    /// **A season arrives with one `releaseYear` and no dates**: `AvailableFrom` is a field of
+    /// episodes, not of seasons, so a season that ran over New Year is only ever dated by reading its
+    /// episodes. That is one request per season, which is why it happens after the page is on screen
+    /// and not before it: the tile draws its own year meanwhile, and the span replaces it when it
+    /// arrives.
+    fn date_seasons(&mut self, detail: &mut Detail) {
+        // **A season's own page has already read its episodes**, so its span is a fold, not a
+        // request — and it is the same span the show's tiles will show from the other direction.
+        if detail.card.kind() == Kind::Season && !detail.episodes.is_empty() {
+            detail.card.season_years =
+                date::span(detail.episodes.iter().filter_map(|e| e.released_year));
+        }
+        let mut missing = Vec::new();
+        for season in &mut detail.seasons {
+            match self.season_years.get(&season.id) {
+                Some(span) => season.season_years.clone_from(span),
+                None if missing.len() < SEASON_READS => missing.push(season.id.clone()),
+                None => {}
+            }
+        }
+        if !missing.is_empty() {
+            let generation = self.generation;
+            let _ = self.workers.api().send(Cmd::SeasonYears { ids: missing, generation });
         }
     }
 
@@ -370,6 +409,7 @@ impl DrtvApp {
                     self.detail = match result {
                         Ok(mut detail) => {
                             self.resume_marks(&mut detail);
+                            self.date_seasons(&mut detail);
                             Load::Ready(detail)
                         }
                         Err(why) => Load::Failed(why),
@@ -388,6 +428,16 @@ impl DrtvApp {
                         self.autoplay = false;
                         if let Some(card) = crate::screens::detail::playable(detail) {
                             self.play(card);
+                        }
+                    }
+                }
+                Msg::SeasonYears { generation, years } if generation == self.generation => {
+                    self.season_years.extend(years);
+                    if let Load::Ready(detail) = &mut self.detail {
+                        for season in &mut detail.seasons {
+                            if let Some(span) = self.season_years.get(&season.id) {
+                                season.season_years.clone_from(span);
+                            }
                         }
                     }
                 }

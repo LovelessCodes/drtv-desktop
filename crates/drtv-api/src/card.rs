@@ -7,6 +7,7 @@
 use std::collections::BTreeMap;
 
 use crate::api::{self, Item, Watch};
+use crate::date;
 
 /// What a card *is*, in the app's vocabulary rather than DR's.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -74,6 +75,15 @@ pub struct Card {
     pub label: Option<String>,
     /// How many episodes a season holds, when DR says. Used for "12 afsnit" copy.
     pub episode_count: i64,
+    /// The complete date this item came out, as DR prints it: `"12. okt. 2015"`. Empty when DR
+    /// states none.
+    pub released: Option<String>,
+    /// The year `released` names, or DR's `releaseYear` where there is no date. Seasons are dated by
+    /// the span of these across their episodes.
+    pub released_year: Option<i64>,
+    /// The years a season covers — `"2015"`, or `"2025-2026"` for a season that ran over New Year.
+    /// Empty until the worker has read the season's episodes; `years()` falls back to `year`.
+    pub season_years: String,
 }
 
 impl Card {
@@ -108,23 +118,64 @@ impl Card {
         self.title.clone()
     }
 
-    /// The line under the title on a tile: `"S5:E31"` for an episode, the year for a film, the
-    /// number of seasons for a show.
+    /// The line between a tile's heading and its kicker, for the cards where the heading cannot say
+    /// everything.
+    ///
+    /// **A season needs one, because its heading is a number.** "Sæson 3" says which one; the show's
+    /// name — which is the season's `title`, see `tile_title` — says of what. Nothing else has a
+    /// second line to add, so everything else returns nothing and keeps the taller title block.
+    pub fn subtitle(&self) -> String {
+        match self.kind() {
+            Kind::Season if self.season > 0 => self.title.clone(),
+            _ => String::new(),
+        }
+    }
+
+    /// The years a card covers: a season's own span once the worker has measured it, else DR's
+    /// `releaseYear`.
+    pub fn years(&self) -> String {
+        if !self.season_years.is_empty() {
+            return self.season_years.clone();
+        }
+        self.year.map(|y| y.to_string()).unwrap_or_default()
+    }
+
+    /// The line under the title on a tile: `"S5:E31 · 12. okt. 2015"` for an episode, the years for
+    /// a season, the year for a film.
     pub fn kicker(&self) -> String {
         let numbered = self.season > 0 && self.episode > 0;
         match self.kind() {
             // **The numbers, not DR's label.** `PlayButtonExtraDetails` reads "S2026:E17 Klar! Læg an!
             // Skyd!" — the label repeats the episode's own title, and a kicker that repeats the line
             // above it is noise. The numbers are the part a viewer scans for.
-            Kind::Episode if numbered => format!("S{}:E{}", self.season, self.episode),
-            Kind::Episode => short_label(self.label.as_deref()),
-            // The number is the tile's heading, so the kicker carries what a viewer chooses
-            // between: how long the season is.
-            Kind::Season if self.season > 0 && self.episode_count > 0 => {
-                format!("{} afsnit", self.episode_count)
+            Kind::Episode => {
+                let number = if numbered {
+                    format!("S{}:E{}", self.season, self.episode)
+                } else {
+                    short_label(self.label.as_deref())
+                };
+                join(&number, self.released.as_deref().unwrap_or_default())
+            }
+            // The number is the tile's heading and the show's name is its subtitle, so the kicker
+            // carries what a viewer chooses between: when it ran, and how long it is.
+            Kind::Season => {
+                let length = match self.episode_count {
+                    0 => String::new(),
+                    n => format!("{n} afsnit"),
+                };
+                join(&self.years(), &length)
             }
             _ => self.year.map(|y| y.to_string()).unwrap_or_default(),
         }
+    }
+}
+
+/// `"a · b"`, or just the one that is not empty.
+fn join(left: &str, right: &str) -> String {
+    match (left.is_empty(), right.is_empty()) {
+        (true, _) => right.to_string(),
+        (_, true) => left.to_string(),
+        _ => format!("{left} · {right}"),
     }
 }
 
@@ -201,6 +252,14 @@ pub fn card(item: &Item, watch: Option<&Watch>) -> Card {
         } else {
             item.available_episode_count
         },
+        // DR's own copy first: it is the date DR prints, in Copenhagen's calendar. The ISO stamp is
+        // the same fact in UTC, and only used when the copy carries no date (see `date`).
+        released: item
+            .custom_str("ContextualTitleExtraDetails")
+            .and_then(date::from_copy)
+            .or_else(|| item.custom_str("AvailableFrom").and_then(date::from_iso)),
+        released_year: item.custom_str("AvailableFrom").and_then(date::year).or(item.release_year),
+        season_years: String::new(),
     }
 }
 
@@ -467,6 +526,47 @@ mod tests {
         assert_eq!((c.season, c.episode), (0, 0));
         assert_eq!(c.tile_title(), "Noget");
         assert_eq!(c.kicker(), "");
+    }
+
+    /// The season tile's three lines, from *Indefra med Anders Agger* sæson 3 as DR sends it:
+    /// heading "Sæson 3", the show's name under it, then the year and the length.
+    #[test]
+    fn a_season_says_what_it_is_a_season_of_and_when_it_ran() {
+        let s = item(
+            r#"{"id":"17941","type":"season","title":"Indefra med Anders Agger",
+                "seasonNumber":3,"episodeCount":10,"releaseYear":2015}"#,
+        );
+        let c = card(&s, None);
+        assert_eq!(c.tile_title(), "Sæson 3");
+        assert_eq!(c.subtitle(), "Indefra med Anders Agger");
+        assert_eq!(c.kicker(), "2015 · 10 afsnit");
+        // A season that ran over New Year says so, once the worker has measured its episodes.
+        let spanned = Card { season_years: "2025-2026".to_string(), ..c.clone() };
+        assert_eq!(spanned.kicker(), "2025-2026 · 10 afsnit");
+    }
+
+    /// An episode carries a complete date, and DR states it twice: as display copy in Copenhagen's
+    /// calendar and as a UTC timestamp. The copy wins — the timestamp would name the day before for
+    /// anything that goes out after midnight local.
+    #[test]
+    fn an_episode_says_when_it_came_out() {
+        let e = item(
+            r#"{"id":"54194","type":"episode","title":"Indefra med Anders Agger: Cancer",
+                "seasonNumber":3,"episodeNumber":1,"releaseYear":2015,
+                "customFields":{"ContextualTitleExtraDetails":"12. OKT 2015 | 43M",
+                                "AvailableFrom":"2015-10-12T18:45:42.9600000Z"}}"#,
+        );
+        let c = card(&e, None);
+        assert_eq!(c.released.as_deref(), Some("12. okt. 2015"));
+        assert_eq!(c.kicker(), "S3:E1 · 12. okt. 2015");
+        assert_eq!(c.subtitle(), "", "an episode's heading is already its own name");
+
+        // With no display copy, the timestamp is still a date.
+        let iso = item(
+            r#"{"id":"2","type":"episode","seasonNumber":1,"episodeNumber":2,
+                "customFields":{"AvailableFrom":"2026-11-16T05:00:00.0000000Z"}}"#,
+        );
+        assert_eq!(card(&iso, None).kicker(), "S1:E2 · 16. nov. 2026");
     }
 
     #[test]

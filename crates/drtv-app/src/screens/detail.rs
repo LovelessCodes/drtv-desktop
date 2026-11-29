@@ -4,7 +4,7 @@
 //! the app. The play button is the only red thing on the page, so it is never ambiguous what the
 //! primary action is.
 
-use drtv_api::card::{Card, Detail};
+use drtv_api::card::{Card, Detail, Kind};
 use drtv_ui::theme::{self, ACCENT, BG, BORDER, SURFACE, TEXT, TEXT_DIM, TEXT_FAINT};
 use drtv_ui::{icons, widgets};
 use egui::{
@@ -293,8 +293,20 @@ fn hero(
 
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 8.0;
-                if let Some(year) = card.year {
-                    ui.label(RichText::new(year.to_string()).color(TEXT_DIM).size(13.0));
+                // A season is dated by its span, an episode by its own release date; anything else
+                // keeps DR's `releaseYear`, which for a film is when it was made rather than when it
+                // arrived here.
+                let when = match card.kind() {
+                    Kind::Season => card.years(),
+                    Kind::Episode => card
+                        .released
+                        .clone()
+                        .or_else(|| card.year.map(|y| y.to_string()))
+                        .unwrap_or_default(),
+                    _ => card.year.map(|y| y.to_string()).unwrap_or_default(),
+                };
+                if !when.is_empty() {
+                    ui.label(RichText::new(when).color(TEXT_DIM).size(13.0));
                     dot(ui);
                 }
                 if card.episode_count > 0 && card.kind != "episode" {

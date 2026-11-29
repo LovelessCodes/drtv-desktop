@@ -84,9 +84,12 @@ pub struct Item {
     pub duration: i64, // seconds
     #[serde(default)]
     pub images: Images,
-    #[serde(default)]
+    /// **Every field on this struct that DR spells in camelCase names its wire key.** `releaseYear`
+    /// and `customId` did not, and serde's default is the Rust spelling: both were silently absent
+    /// from every item ever read, which is why a title's year never appeared on its page.
+    #[serde(default, rename = "customId")]
     pub custom_id: String,
-    #[serde(default)]
+    #[serde(default, rename = "releaseYear")]
     pub release_year: Option<i64>,
     #[serde(default, rename = "episodeNumber")]
     pub episode_number: i64,
@@ -1115,5 +1118,18 @@ mod tests {
         assert_eq!(&a[14..15], "4", "version nibble: {a}");
         assert!(matches!(&a[19..20], "8" | "9" | "a" | "b"), "variant nibble: {a}");
         assert!(a.chars().all(|c| c == '-' || c.is_ascii_hexdigit()), "{a}");
+    }
+
+    /// Serde's default is the Rust spelling, so a camelCase key that nobody renamed is silently
+    /// absent — and `releaseYear` going missing meant no title in the app ever had a year.
+    #[test]
+    fn the_keys_dr_spells_in_camel_case_are_read() {
+        let item: Item = serde_json::from_str(
+            r#"{"id":"17941","type":"season","title":"X","releaseYear":2015,
+                 "customId":"urn:dr:ocs:tv:content:season:752010495000"}"#,
+        )
+        .expect("item");
+        assert_eq!(item.release_year, Some(2015));
+        assert_eq!(item.custom_id, "urn:dr:ocs:tv:content:season:752010495000");
     }
 }

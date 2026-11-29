@@ -98,19 +98,39 @@ fn art_box(ui: &Ui, art: Rect, texture: Option<egui::TextureHandle>, title: &str
     }
 }
 
-/// The two text lines under a tile. Painted rather than laid out as widgets so a long Danish title
-/// cannot make one tile taller than its neighbours.
+/// The two or three text lines under a tile. Painted rather than laid out as widgets so a long
+/// Danish title cannot make one tile taller than its neighbours.
 fn caption(ui: &Ui, rect: Rect, art: Rect, card: &Card) {
     let painter = ui.painter();
     let x = rect.left();
     let title_top = art.bottom() + 8.0;
     let title_width = rect.width();
 
+    // **A card with a subtitle fits three lines where the others fit two**, so its heading gives up
+    // the second line. That is not a loss for the card that has one: a season's heading is
+    // "Sæson 3", which has never needed two.
+    let subtitle = card.subtitle();
+    let title_height = if subtitle.is_empty() { 35.0 } else { 19.0 };
+
     let galley = painter.layout(card.tile_title(), theme::semibold(13.5), TEXT, title_width);
     // Two lines at most: the caption has a fixed height, and a third line would overlap the kicker.
-    let clip =
-        Rect::from_min_size(pos2(x, title_top), vec2(title_width, (galley.size().y).min(35.0)));
+    let clip = Rect::from_min_size(
+        pos2(x, title_top),
+        vec2(title_width, (galley.size().y).min(title_height)),
+    );
     painter.with_clip_rect(clip).galley(pos2(x, title_top), galley, TEXT);
+
+    if !subtitle.is_empty() {
+        painter
+            .with_clip_rect(Rect::from_min_size(pos2(x, title_top + 19.0), vec2(title_width, 15.0)))
+            .text(
+                pos2(x, title_top + 18.0),
+                Align2::LEFT_TOP,
+                subtitle,
+                theme::regular(11.5),
+                TEXT_DIM,
+            );
+    }
 
     let kicker = kicker_text(card);
     if !kicker.is_empty() {

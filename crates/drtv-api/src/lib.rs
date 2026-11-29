@@ -10,6 +10,7 @@
 pub mod api;
 pub mod auth;
 pub mod card;
+pub mod date;
 pub mod session;
 
 /// Resolve a service base URL from an override, falling back to the measured default. The override

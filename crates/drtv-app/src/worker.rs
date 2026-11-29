@@ -8,7 +8,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread::JoinHandle;
 
 use drtv_api::auth;
-use drtv_api::{api, card};
+use drtv_api::{api, card, date};
 
 /// A request from the UI thread.
 #[derive(Debug)]
@@ -23,6 +23,11 @@ pub enum Cmd {
     /// The rest of an episode's season, so an episode page can show what else is in it.
     Siblings {
         id: String,
+        generation: u64,
+    },
+    /// The years each season's episodes span, for the season tiles on a show's page.
+    SeasonYears {
+        ids: Vec<String>,
         generation: u64,
     },
     Search {
@@ -63,16 +68,49 @@ pub enum Cmd {
 /// What a thread sends back.
 #[derive(Debug)]
 pub enum Msg {
-    Home { generation: u64, result: Result<Vec<card::Shelf>, String> },
-    Detail { generation: u64, result: Result<card::Detail, String> },
-    Siblings { generation: u64, result: Result<card::Detail, String> },
-    Search { generation: u64, result: Result<Vec<card::Shelf>, String> },
-    Stream { generation: u64, result: Result<Stream, String> },
-    Image { url: String, result: Result<egui::ColorImage, String> },
-    SignIn { generation: u64, result: Result<auth::DeviceCode, String> },
-    SignInPoll { generation: u64, state: PollState },
+    Home {
+        generation: u64,
+        result: Result<Vec<card::Shelf>, String>,
+    },
+    Detail {
+        generation: u64,
+        result: Result<card::Detail, String>,
+    },
+    Siblings {
+        generation: u64,
+        result: Result<card::Detail, String>,
+    },
+    /// One entry per id asked about — the empty string where DR states no dates, so the app does not
+    /// ask twice.
+    SeasonYears {
+        generation: u64,
+        years: std::collections::BTreeMap<String, String>,
+    },
+    Search {
+        generation: u64,
+        result: Result<Vec<card::Shelf>, String>,
+    },
+    Stream {
+        generation: u64,
+        result: Result<Stream, String>,
+    },
+    Image {
+        url: String,
+        result: Result<egui::ColorImage, String>,
+    },
+    SignIn {
+        generation: u64,
+        result: Result<auth::DeviceCode, String>,
+    },
+    SignInPoll {
+        generation: u64,
+        state: PollState,
+    },
     Profiles(Result<Vec<auth::Profile>, String>),
-    Seated { generation: u64, result: Result<auth::Stored, String> },
+    Seated {
+        generation: u64,
+        result: Result<auth::Stored, String>,
+    },
     SignedOut,
     Progress(Result<(), i32>),
 }
@@ -259,6 +297,11 @@ fn api_command(cmd: Cmd) -> Option<Msg> {
             Some(Msg::Siblings { generation, result: Ok(card::detail(&item, &watches)) })
         }
 
+        Cmd::SeasonYears { ids, generation } => Some(Msg::SeasonYears {
+            generation,
+            years: ids.iter().map(|id| (id.clone(), season_years(id))).collect(),
+        }),
+
         Cmd::Search { term, generation } => {
             let stored = session();
             let universe = auth::universe();
@@ -372,6 +415,21 @@ fn api_command(cmd: Cmd) -> Option<Msg> {
         // Image work is only ever sent on the image queue.
         Cmd::Image { .. } => None,
     }
+}
+
+/// The years a season's episodes span — `"2025"`, or `"2025-2026"` for one that ran over New Year.
+///
+/// **A season card cannot answer this by itself.** DR sends a season with one `releaseYear` and no
+/// dates at all (`AvailableFrom` is absent on season items, present on episodes), so a season is
+/// dated by reading its episodes. The empty string means "asked, and DR states nothing": the card
+/// then falls back to its own year rather than waiting for an answer that is not coming.
+fn season_years(id: &str) -> String {
+    let Some(item) = api::expanded(id) else {
+        return String::new();
+    };
+    date::span(item.episodes.items.iter().filter_map(|episode| {
+        episode.custom_str("AvailableFrom").and_then(date::year).or(episode.release_year)
+    }))
 }
 
 fn image_command(cmd: Cmd) -> Option<Msg> {
