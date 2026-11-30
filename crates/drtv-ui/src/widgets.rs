@@ -445,10 +445,10 @@ pub fn hero(
     progress: f32,
 ) -> HeroAction {
     let width = ui.available_width();
-    // 3.3:1 at a 1440-point window. Tall enough for a 30-point title and two lines of copy, short
-    // enough that the first shelf is on screen with it — which is the whole point of not letting the
-    // hero eat the page.
-    let height = (width * 0.30).clamp(230.0, 420.0);
+    // A band, not a billboard. DR's own hero is the tallest thing on the page and it is easy to make
+    // it the *only* thing on the page; at this height the first two shelves are still in view, which
+    // is the point of a front page that lists what DR has. 5:1 at 1180 points, 5.1:1 at 1440.
+    let height = (width * 0.20).clamp(150.0, 280.0);
     let (rect, response) = ui.allocate_exact_size(vec2(width, height), Sense::click());
     let painter = ui.painter().clone();
 
@@ -469,25 +469,25 @@ pub fn hero(
 
     // Copy is measured upwards from a fixed button row, so a one-line title and a two-line one both
     // sit on the same baseline and the band does not jump as it rotates.
-    const PAD: f32 = 34.0;
+    const PAD: f32 = 28.0;
     let text_width = (width * 0.52).clamp(320.0, 660.0);
     // The title is set larger than the copy, so the width that fits two lines of description clips a
     // name that would otherwise fit. They are measured apart: the band has room, and a hero whose own
     // title is cut in half is the first thing a viewer sees.
     let title_width = (width * 0.70).clamp(320.0, 880.0);
-    let buttons_top = rect.bottom() - PAD - 42.0;
+    let buttons_top = rect.bottom() - PAD - 36.0;
 
     let kicker = card.kicker();
     let kicker = (!kicker.is_empty())
-        .then(|| painter.layout_no_wrap(kicker, theme::regular(12.5), TEXT_DIM));
-    let title_font = theme::semibold(30.0);
+        .then(|| painter.layout_no_wrap(kicker, theme::regular(12.0), TEXT_DIM));
+    let title_font = theme::semibold(25.0);
     let title = painter.layout_no_wrap(
         truncate(&painter, &card.title, &title_font, title_width),
         title_font,
         TEXT,
     );
     let description = (!card.description.is_empty()).then(|| {
-        painter.layout(card.description.clone(), theme::regular(13.5), TEXT_DIM, text_width)
+        painter.layout(card.description.clone(), theme::regular(13.0), TEXT_DIM, text_width)
     });
 
     let mut y = buttons_top - 16.0;
@@ -511,7 +511,7 @@ pub fn hero(
 
     let mut action = HeroAction::None;
     let buttons =
-        Rect::from_min_size(pos2(rect.left() + PAD, buttons_top), vec2(width - PAD * 2.0, 42.0));
+        Rect::from_min_size(pos2(rect.left() + PAD, buttons_top), vec2(width - PAD * 2.0, 36.0));
     ui.scope_builder(
         UiBuilder::new().max_rect(buttons).layout(Layout::left_to_right(Align::Center)),
         |ui| {
@@ -530,7 +530,7 @@ pub fn hero(
         let step = 16.0;
         let start = rect.right() - PAD - slides as f32 * step + step * 0.5;
         for i in 0..slides {
-            let centre = pos2(start + i as f32 * step, buttons_top + 21.0);
+            let centre = pos2(start + i as f32 * step, buttons_top + 18.0);
             let dot = if i == slide { TEXT } else { TEXT_FAINT };
             painter.circle_filled(centre, 3.2, dot);
             let hit = Rect::from_center_size(centre, vec2(step, 24.0));
