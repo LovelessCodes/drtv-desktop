@@ -82,3 +82,33 @@ Measured on 2026-11-29:
 
 The row's items are ordinary `show` and `program` objects, so they need no special handling once
 they arrive: `fill_lists` matches them by list id like any other reply.
+
+## Two front pages, and one row name over two lists
+
+DR publishes the front page twice, editorially, per device. Measured on Monday 2026-11-30:
+
+| row | television product (`prod95.dr-massive.com`, `device=hbbtv`) | web product (`api.drtv-platform.dr.dk`, `device=web`) |
+| --- | --- | --- |
+| first band | list `148046`, `/liste/drtv-hero-monday-0600_148046`, 12 items, first *SoMe-krigerne på Borgen* | list `4b82d861-a541-87be-b1db-7e7635b09ae6`, `/liste/drtv-hero-monday-0600-xmi9k`, 12 items, first *8 stadier til et drab* |
+| *Nye programmer* | list `559086`, `/liste/np-a_559086`, 42 items, first *Den, der slap væk* | list `cda0b411-469a-874e-ab43-940dbca01597`, `/liste/nye-programmer-xf0na`, 41 items, first *Stor Mand - Sandheder fra barbershoppen* |
+| *Populære dokumentarer* | list `273805`, 134 items | list `0d29d1d8-5cbf-8fb2-a0d4-92aa3ad239f2`, 139 items |
+| the page | 19 entries | 37 entries in the rendered page; `/page?sub=Registered` returns 9, and *Nye programmer* is not among them |
+
+The band carries the same name on both sides — `drtv-hero-monday-0600`, DR's scheduled hero for
+Monday 06:00 — which is how to tell that neither copy is stale: they are two editorial editions of one
+slot, not one list served to two devices. Every named row behaves the same way, so a row this app
+draws and a row dr.dk draws can differ in both order and membership while both are correct.
+
+The catalogue itself is shared. `8 stadier til et drab` and `Stor Mand` are absent from the television
+product's *Nye programmer* but present on this side: `/v2/search` finds them as `633648` and `631637`,
+and every web item's `path` ends in the numeric id the television API accepts
+(`/program/8-stadier-til-et-drab_633648`, `/serie/stor-mand-_-sandheder-fra-barbershoppen_631637`).
+
+Editorial web rows answer **anonymously** (`/lists?ids=<uuid>` at `device=web`); the web base does
+**not** answer `Bookmarks` or `ContinueWatching` without a web session, so a viewer's own rows can
+only come from the television product. The site's 37-row order is not served by any JSON endpoint —
+it exists only in the markup of `https://www.dr.dk/drtv`.
+
+`8 stadier til et drab` is `availability: "ComingSoon"`: `/items/633648/videos` answers 400 on both
+`device=hbbtv` and `device=tv_lg_webos`. The first slide of dr.dk's band is a promo with no file
+behind it, which is why a hero slide must offer *Se mere* and not only *Afspil*.
