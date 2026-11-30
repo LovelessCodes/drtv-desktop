@@ -266,6 +266,13 @@ paths:
 
         `content_id` is the anchor item the row is computed against, and is left out on the front
         page, where there is no anchor.
+
+        **The two services do not share tokens.** A row named by the web edition has a UUID id and
+        exists only at `api.drtv-platform.dr.dk`, where a token issued through the television client
+        fails signature validation (`401 IDX10517`); the television service answers the same UUID
+        with `404 List with id '…' was not found`. `/lists` answers such a UUID with `size: 0`
+        rather than an error, which makes a computed row that was never fetched look like an empty
+        one — ask this endpoint, on the service that named the row, with that service's token.
       security:
         - profile: []
       parameters:

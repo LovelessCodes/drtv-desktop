@@ -300,7 +300,38 @@ fn api_command(cmd: Cmd) -> Option<Msg> {
                     if web { web::lists(&pending) } else { api::lists(&pending, &universe) };
                 card::fill_lists(&mut shelves, &lists, &watches);
             }
-            card::drop_empty(&mut shelves);
+            // **A row that came back empty has been asked and has nothing to show.** The site's
+            // algorithmic rows can only be opened with a web sign-in, which this app does not have,
+            // so each one is filled from the television edition's row of the same name — same
+            // catalogue, DR's own editorial row. What has no namesake is left out instead of being
+            // drawn as a heading with nothing under it.
+            let empty = shelves.iter().any(|s| s.items.is_empty() && !s.title.is_empty());
+            if empty && let Some(television) = api::home(&universe) {
+                for namesake in card::empty_namesakes(&shelves, &television) {
+                    let list = if namesake.recommendation {
+                        api::recommendations(&namesake.id, &profile, &universe)
+                    } else {
+                        api::lists(std::slice::from_ref(&namesake.id), &universe).into_iter().next()
+                    };
+                    let Some(list) = list else {
+                        continue;
+                    };
+                    card::fill_namesake(&mut shelves, &namesake.shelf, &list, &watches);
+                    tracing::info!(
+                        "\"{}\" is the television edition's row {}",
+                        namesake.shelf,
+                        namesake.id
+                    );
+                }
+            }
+            let before = shelves.len();
+            shelves.retain(|shelf| !shelf.items.is_empty());
+            if shelves.len() < before {
+                tracing::info!(
+                    "{} row(s) had nothing to show and were left out",
+                    before - shelves.len()
+                );
+            }
             Some(Msg::Home { generation, result: Ok(shelves) })
         }
 

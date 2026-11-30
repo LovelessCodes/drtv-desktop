@@ -275,7 +275,14 @@ pub fn stage(
     let width = ui.available_width();
     // The band at its own 16:9, uncropped: the art DR ships is 1920×1080 and a 5:1 window throws
     // most of it away.
-    let height = width * 9.0 / 16.0;
+    //
+    // **But a band that fills the window hides the page it opens.** At 1440×900 the 16:9 band is
+    // taller than the room under the header, so *Se videre* — the first row, and the one a viewer
+    // goes looking for — sat below the fold with nothing on screen to say the page continued. The
+    // band now takes the room it has, less a strip of the next row, which crops the art by a few
+    // percent and shows the page's own body at the bottom edge.
+    let room = (ui.clip_rect().height() - 128.0).max(240.0);
+    let height = (width * 9.0 / 16.0).min(room);
     let (rect, response) = ui.allocate_exact_size(Vec2::new(width, height), Sense::click());
     let painter = ui.painter().clone();
     let card = &items[slide];
@@ -309,10 +316,21 @@ pub fn stage(
         }
     }
 
-    // Legibility for the copy and the cards: the lower half of a film still is usually busy.
-    let fade = Rect::from_min_max(egui::pos2(rect.left(), rect.top() + height * 0.42), rect.max);
+    // **The art is a photograph, not a design.** One slide is a dark room and the next is a face
+    // lit from one side, so the copy cannot rely on the picture being dark where it sits — and two
+    // stacked bottom gradients, which is what this was, put a grey veil over the whole lower half
+    // of every slide. Ink goes where the words are instead: a shade across the copy's third, a
+    // single pass of the page's black rising from the bottom, and a breath of black over the whole
+    // band so the photograph keeps its contrast without being greyed.
+    let ink = |alpha: u8| {
+        egui::Color32::from_rgba_unmultiplied(theme::BG.r(), theme::BG.g(), theme::BG.b(), alpha)
+    };
+    painter.rect_filled(rect, 0.0, ink(18));
+    let fade = Rect::from_min_max(egui::pos2(rect.left(), rect.top() + height * 0.46), rect.max);
     widgets::gradient(ui, fade, egui::Color32::TRANSPARENT, theme::BG);
-    widgets::gradient(ui, fade, egui::Color32::TRANSPARENT, theme::BG);
+    let copy_side =
+        Rect::from_min_max(rect.min, egui::pos2(rect.left() + width * 0.66, rect.bottom()));
+    widgets::gradient_across(ui, copy_side, ink(170), ink(0));
 
     const PAD: f32 = 34.0;
     let gap = 8.0;

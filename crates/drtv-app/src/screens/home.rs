@@ -161,7 +161,10 @@ impl DrtvApp {
                     let (w, h) = poster_pixels(tile);
                     let lookup = self.images.lookup(&self.workers, w, h);
                     for shelf in shelves.iter().filter(|shelf| !shelf.hero) {
-                        if shelf.title.is_empty() && shelf.items.is_empty() {
+                        // A heading with nothing under it is a promise the page cannot keep. The
+                        // worker drops those before the page is drawn, so this is only here so a
+                        // row that slips through is never painted as an empty shelf.
+                        if shelf.items.is_empty() {
                             continue;
                         }
                         widgets::shelf(ui, shelf, &lookup, tile, &mut |card| {
@@ -210,8 +213,10 @@ impl DrtvApp {
 /// two-line description and a title. DR rotates its own band on the television and gives no interval.
 const HERO_DWELL: f64 = 9.0;
 
-/// How long one slide takes to replace another: a crossfade with a small push, eased out.
-const HERO_FADE: f64 = 0.6;
+/// How long one slide takes to replace another: a crossfade with a small push, eased out. Short
+/// enough that the two photographs are never on screen together for long — a slow dissolve between
+/// two stills reads as a washed-out picture rather than as movement.
+const HERO_FADE: f64 = 0.45;
 
 fn hero_slides(shelves: &[Shelf]) -> usize {
     shelves.iter().find(|s| s.hero).map(|s| s.items.len()).unwrap_or(0)
@@ -219,9 +224,14 @@ fn hero_slides(shelves: &[Shelf]) -> usize {
 
 /// The band is drawn wider than 16:9 and its art is 16:9, so this asks for one image at the size the
 /// widest window needs and lets `cover_uv` crop it; a title with only a poster is cropped from that.
+///
+/// **Asked for at DR's own size, not at the band's.** The tile DR ships is 1920×1080; the band is
+/// 1380 points across, so on a retina screen it draws 2768 pixels wide — and a 1600-pixel request
+/// stretched over that was the whole of "the hero looks washed out". Letting the display scale *down*
+/// from the native file keeps the grain of a film still instead of smearing it.
 fn hero_art(card: &Card) -> String {
     let source = if card.still.is_empty() { &card.poster } else { &card.still };
-    drtv_api::card::sized(source, 1600, 900)
+    drtv_api::card::sized(source, 1920, 1080)
 }
 
 /// Whether a slide can start from the band. A season has no file of its own — its episodes do — so the

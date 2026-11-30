@@ -472,6 +472,66 @@ pub fn fill_lists(
     drop_empty(shelves);
 }
 
+/// One row the page names and this app cannot open, paired with the television edition's row of the
+/// same name.
+///
+/// **The web edition's algorithmic rows are answered by a service this app cannot ask.** Their ids
+/// are UUIDs that only `/recommendations/{id}` on `api.drtv-platform.dr.dk` knows, and that endpoint
+/// wants a **web** access token: anonymously it answers `401 Access Token Required`, and carrying
+/// this app's television sign-in it answers `401 Signature validation failed` — two key sets in
+/// front of one catalogue. `/lists` answers the same ids with an empty list rather than an error,
+/// which is why those rows used to arrive as headings with nothing under them.
+///
+/// What the editions do share is DR's own vocabulary: the row the site calls *Nye programmer* is a
+/// row the television page also calls *Nye programmer*, over the same catalogue. So a row that came
+/// back empty is filled from its namesake — and a row with none is dropped rather than drawn empty.
+pub struct Namesake {
+    /// The web shelf's id, which the filled row keeps: it is the row the page made room for.
+    pub shelf: String,
+    /// The list to ask the television service for.
+    pub id: String,
+    /// That list is one of DR's computed rows, answered by `/recommendations/{id}`.
+    pub recommendation: bool,
+}
+
+/// The namesake of every row that came back empty, in page order.
+pub fn empty_namesakes(shelves: &[Shelf], television: &api::Page) -> Vec<Namesake> {
+    let mut out: Vec<Namesake> = Vec::new();
+    for shelf in shelves.iter().filter(|s| s.items.is_empty() && !s.title.is_empty()) {
+        let found = television.entries.iter().find_map(|entry| {
+            let list = entry.list.as_ref()?;
+            let same =
+                !is_hero(entry) && !list.id.is_empty() && entry.title.trim() == shelf.title.trim();
+            same.then(|| Namesake {
+                shelf: shelf.id.clone(),
+                id: list.id.clone(),
+                recommendation: is_recommendation(entry),
+            })
+        });
+        out.extend(found);
+    }
+    out
+}
+
+/// Fill one shelf from a list DR serves under a different id on the other edition.
+pub fn fill_namesake(
+    shelves: &mut [Shelf],
+    shelf_id: &str,
+    list: &api::List,
+    watches: &BTreeMap<String, Watch>,
+) {
+    let items: Vec<Card> = list
+        .items
+        .iter()
+        .filter(|item| wants_tile(item))
+        .map(|i| card(i, watches.get(&i.id)))
+        .collect();
+    for shelf in shelves.iter_mut().filter(|s| s.id == shelf_id) {
+        shelf.items = items.clone();
+        shelf.pending = false;
+    }
+}
+
 /// Everything a detail page needs, from one expanded item read.
 #[derive(Debug, Clone, Default)]
 pub struct Detail {
@@ -958,6 +1018,48 @@ mod tests {
                 "cda0b411-469a-874e-ab43-940dbca01597".to_string()
             ]
         );
+    }
+
+    /// **A row that cannot be opened is not left as a heading.** The web edition's algorithmic rows
+    /// answer `/lists` with an empty list and want a web sign-in this app does not have, so the row
+    /// is taken from the television edition's row of the same name — and a row with no namesake is
+    /// reported as having none, never filled with a row that happens to be nearby.
+    #[test]
+    fn an_empty_row_is_paired_with_the_same_named_row_of_the_other_edition() {
+        let web: api::Page = serde_json::from_str(
+            r#"{"entries":[
+                 {"type":"ListEntry","title":"Nye programmer",
+                  "list":{"id":"c8da509b-e35a-8a6d-a39a-ec55824b9c03","size":0,
+                          "customFields":{"UsecaseId":"DRTV/production/FL_7/Forside/NP-A"}}},
+                 {"type":"ListEntry","title":"Fordi du så:",
+                  "list":{"id":"5bb11e58-4837-8e65-8c8d-a7a6d04eaa7e","size":0,
+                          "customFields":{"UsecaseId":"DRTV/production/FL_7/Forside/UC_35"}}}
+               ]}"#,
+        )
+        .expect("web page");
+        let television: api::Page = serde_json::from_str(
+            r#"{"entries":[
+                 {"type":"ListEntry","title":"Nye programmer","list":{"id":"559086"}},
+                 {"type":"ListEntry","title":"Nyheder","list":{"id":"247542"}}
+               ]}"#,
+        )
+        .expect("television page");
+        let mut shelves = shelves(&web, &BTreeMap::new());
+        let namesakes = empty_namesakes(&shelves, &television);
+        assert_eq!(namesakes.len(), 1, "only the row the other edition also has");
+        assert_eq!(namesakes[0].shelf, "c8da509b-e35a-8a6d-a39a-ec55824b9c03");
+        assert_eq!(namesakes[0].id, "559086");
+        assert!(!namesakes[0].recommendation, "the television row is an editorial list");
+
+        let list: api::List = serde_json::from_str(
+            r#"{"id":"559086","items":[{"id":"7","type":"program","title":"Z"}]}"#,
+        )
+        .expect("list");
+        fill_namesake(&mut shelves, &namesakes[0].shelf, &list, &BTreeMap::new());
+        let filled = shelves.iter().find(|s| s.id == namesakes[0].shelf).expect("shelf");
+        assert_eq!(filled.items.len(), 1);
+        assert_eq!(filled.title, "Nye programmer", "the row keeps the page's own heading");
+        assert!(!filled.pending);
     }
 
     #[test]

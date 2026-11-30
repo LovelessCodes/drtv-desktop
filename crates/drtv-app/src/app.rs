@@ -357,6 +357,13 @@ impl eframe::App for DrtvApp {
             ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(want));
         }
         self.drain(&ctx);
+        // **A spinner has to schedule its own next frame, or it is a still image.** The worker
+        // answers on a channel, and a channel does not wake egui: with nothing else animating the
+        // app went idle and a finished front page sat in the queue, drawn as "Henter forsiden …"
+        // until the mouse happened to move.
+        if self.waiting() {
+            ctx.request_repaint_after(Duration::from_millis(100));
+        }
         self.shortcuts(&ctx);
         self.poll_sign_in();
         if self.account.polling {
@@ -411,6 +418,14 @@ impl eframe::App for DrtvApp {
 }
 
 impl DrtvApp {
+    /// Whether a screen is still waiting on the worker.
+    fn waiting(&self) -> bool {
+        matches!(self.home, Load::Loading)
+            || matches!(self.detail, Load::Loading)
+            || matches!(self.siblings, Load::Loading)
+            || matches!(self.search.load, Load::Loading)
+    }
+
     // ---------------------------------------------------------------- messages
 
     fn drain(&mut self, ctx: &egui::Context) {

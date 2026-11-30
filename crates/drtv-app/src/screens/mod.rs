@@ -22,10 +22,11 @@ pub fn poster_pixels(tile: f32) -> (u32, u32) {
     ((tile * 2.0) as u32, (tile * 3.0) as u32)
 }
 
-/// The hero band's art. One image, drawn across the page and cropped, so it is asked for once at a
-/// size that is sharp on a wide window rather than at the band's own odd aspect.
+/// The hero band's art. One image, drawn across the page and cropped, so it is asked for once at the
+/// size the widest window draws it at — DR's own 1920×1080 tile. Asking for less was invisible on a
+/// 1× display and soft on a 2× one, which is what a stretched still looks like.
 pub fn hero_pixels() -> (u32, u32) {
-    (1600, 900)
+    (1920, 1080)
 }
 
 /// The same, for a 16:9 still: an episode row or a season tile.

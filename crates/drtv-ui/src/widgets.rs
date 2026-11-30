@@ -759,30 +759,42 @@ pub fn loading(ui: &mut Ui, what: &str) {
 /// A vertical gradient, for the two places art meets text (the hero and the player's HUD). egui has
 /// no gradient shape, but a mesh with per-vertex colours is one.
 pub fn gradient(ui: &Ui, rect: Rect, top: Color32, bottom: Color32) {
+    shaded(ui, rect, [top, top, bottom, bottom]);
+}
+
+/// The same shade, left to right. This is the one that darkens the side of a photograph the words
+/// sit on, which is how a hero keeps its copy legible without flattening the picture under a scrim.
+pub fn gradient_across(ui: &Ui, rect: Rect, left: Color32, right: Color32) {
+    shaded(ui, rect, [left, right, left, right]);
+}
+
+/// Four corners, one mesh: both gradients above are this with two of the corners repeated.
+fn shaded(ui: &Ui, rect: Rect, colors: [Color32; 4]) {
     if rect.width() <= 0.0 || rect.height() <= 0.0 {
         return;
     }
+    let [top_left, top_right, bottom_left, bottom_right] = colors;
     let mut mesh = egui::Mesh::default();
     let idx = mesh.vertices.len() as u32;
     mesh.vertices.push(egui::epaint::Vertex {
         pos: rect.left_top(),
         uv: egui::Pos2::ZERO,
-        color: top,
+        color: top_left,
     });
     mesh.vertices.push(egui::epaint::Vertex {
         pos: rect.right_top(),
         uv: egui::Pos2::ZERO,
-        color: top,
+        color: top_right,
     });
     mesh.vertices.push(egui::epaint::Vertex {
         pos: rect.right_bottom(),
         uv: egui::Pos2::ZERO,
-        color: bottom,
+        color: bottom_right,
     });
     mesh.vertices.push(egui::epaint::Vertex {
         pos: rect.left_bottom(),
         uv: egui::Pos2::ZERO,
-        color: bottom,
+        color: bottom_left,
     });
     mesh.indices.extend_from_slice(&[idx, idx + 1, idx + 2, idx, idx + 2, idx + 3]);
     ui.painter().add(egui::Shape::mesh(mesh));

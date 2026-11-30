@@ -83,6 +83,38 @@ Measured on 2026-11-29:
 The row's items are ordinary `show` and `program` objects, so they need no special handling once
 they arrive: `fill_lists` matches them by list id like any other reply.
 
+### The web edition's computed rows need a web token, and this app has a television one
+
+Measured on 2026-11-30, on the web page's own rows (`Mest sete lige nu`, `Nye programmer`,
+`Populære dokumentarer`, `Nye og populære serier`, `Fordi du så:`, `Fordi du tilføjede`,
+`Vi tror, du kan lide`, `Der er episoder du ikke har set`):
+
+- `/lists?ids=<the UUID>` answers **200 with `size: 0` and no items** — an empty list, not an error.
+  This is the same silent nothing the television service gives for its own `486316`.
+- `/recommendations/<the UUID>` on `api.drtv-platform.dr.dk` answers **401
+  `Access Token Required` anonymously**, and **401 `IDX10517: Signature validation failed. The
+  token's kid is missing`** with this app's profile token.
+- `/recommendations/<the UUID>` on `prod95.dr-massive.com` answers **404
+  `List with id '…' was not found`** — the television service has never heard of the web's UUIDs.
+
+The two services sit behind **two different key sets**: a token DR issued for one is not merely
+unauthorised on the other, it fails signature validation. A desktop viewer signed in through the
+television client therefore cannot read the web edition's computed rows at all, and no parameter
+makes `/lists` compute them.
+
+**What the app does.** A row that comes back empty is filled from the television edition's row of
+the same name (`card::empty_namesakes`, matched on the row's title and re-fetched through the
+endpoint that owns that list's kind), because the catalogue is one and DR's vocabulary is shared:
+*Nye programmer* is a row on both editions. A row with no namesake — `Fordi du så:`, *Vi tror, du
+kan lide* — is **left out**, not drawn as a heading with nothing under it, and the count is written
+to the log.
+
+**The composition moves within a day.** Two scrapes ninety minutes apart on 2026-11-30 named
+`Nye programmer` differently: first as an algorithmic row (`c8da509b-…`, `UsecaseId
+DRTV/production/FL_7/Forside/NP-A`, `size: 0`), then as an editorial list with 41 inlined items. So
+a row that works today may be one the app must rescue tomorrow, and vice versa — the two paths have
+to exist together rather than one replacing the other.
+
 ## Two front pages, and one row name over two lists
 
 DR publishes the front page twice, editorially, per device. Measured on Monday 2026-11-30:
