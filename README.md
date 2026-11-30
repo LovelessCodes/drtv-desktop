@@ -181,6 +181,20 @@ of the front page and is then forgotten, so it never fights the viewer's own scr
 is the quickest way to tell a wire-format change from a UI bug. `--television` prints the other
 edition, which is what the app falls back to.
 
+## The API
+
+`docs/api/openapi.yaml` is the service this app reads, written out as an OpenAPI schema — every route
+with the parameters that actually matter, and the payload shapes as they arrive. It is unofficial:
+DR publishes no schema, so this one was taken off the wire.
+
+```sh
+python3 -m http.server -d docs/api 8080        # and open http://localhost:8080/
+npx @scalar/cli document serve docs/api/openapi.yaml
+```
+
+`docs/dr-client.md` is the prose behind it: how the two front pages were measured, what DR's own
+clients send, and which of it surprised us.
+
 ## Licence
 
 GPL-3.0-or-later. The bundled Inter typeface is under the SIL Open Font License; its licence travels

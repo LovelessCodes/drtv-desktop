@@ -1,0 +1,1292 @@
+openapi: 3.1.0
+
+info:
+  title: DR TV — the API this app speaks
+  version: 0.3.0
+  summary: The routes, parameters and payloads behind dr.dk/drtv, as observed from outside.
+  description: |
+    **Unofficial and reverse-engineered.** DR publishes no schema for this service. Everything
+    here was read off the wire by a client that had to make it work, and it is written down for the
+    same reason a map is: so the next person does not have to find the same cliffs.
+
+    Nothing here is authorised by DR, and this app is not affiliated with DR.
+
+    ## Three hosts, one service
+
+    The catalogue is shared; the front page is not. DR's CMS composes a front page **per device**,
+    so the same row name is a *different list* on each side, and both are correct.
+
+    | Host | `device=` | Who reads it |
+    | --- | --- | --- |
+    | `https://prod95.dr-massive.com/api` | `hbbtv` | DR's television bundles |
+    | `https://api.drtv-platform.dr.dk/api` | `web` | `www.dr.dk/drtv` |
+    | `https://login.dr.dk` | — | OIDC, for the device-code sign-in |
+
+    Neither base URL is discovered at run time. Each of DR's clients has its own compiled in — the
+    site's markup sets `env.CLIENT_SERVICE_URL`, the television bundle's `curEnv` names the
+    television host — so a client that wants to look like one of them should carry the same string.
+
+    `production-cdn.dr-massive.com` is the same service under another name, but it will answer
+    `{"code":4,"message":"Unauthorized"}` for a token issued through `prod95` and `200` for one
+    issued through itself, so the pair is not interchangeable mid-session.
+
+    ## What `device` decides
+
+    `device` is not a label, it is the client identity, and it is checked:
+
+    * `/items/{id}/videos` with a `device` that is not `tv_lg_webos` answers
+      `{"code":…,"message":"Item was not found"}` — a stream list refusal dressed as a missing title.
+      `web`, `android`, `ios` and `tv_samsung_tizen` all land there.
+    * `/page` with `device=hbbtv` composes the nineteen-entry television page; with `device=web` the
+      same route composes the web one, which the site does not itself use (see `GET /drtv`).
+
+    ## Two id dialects
+
+    Television items are **numeric** (`631638`); web items are **UUIDs**
+    (`cda0b411-469a-874e-ab43-940dbca01597`). A web item carries a `path` whose last path or
+    underscore segment is the numeric id the television service speaks — that rewrite is how one
+    catalogue is reached through two editions.
+
+    ## Fields to treat as loose
+
+    DR adds fields freely and drops them freely. Two habits of the payload are worth knowing before
+    writing a decoder:
+
+    * **camelCase.** `startTime`, `isStreamLive`, `releaseYear`, `customFields`, `PathIdSegment`.
+      A wrong-case key is not an error, it is silently absent — which is why so many of these are
+      namespaced under `customFields` and read by string.
+    * **The web edition emits `null` where the television edition omits the key.** `Option<T>` with
+      `default` covers absence, not null, so nulls have to be stripped before the payload is
+      decoded.
+
+    ## Sizes that are ceilings, not preferences
+
+    * `/page?list_page_size=` accepts `100` and refuses `120`. It inlines only the lists at the very
+      top of the page (`max_list_prefetch=3`).
+    * `/lists?ids=…` has no cap: `page_size=500` is answered in full. A shelf scrolls sideways, so
+      there is no second page — whatever the reply leaves out is missing from the client. At
+      `page_size=24` (the television client's own default) *Populære dokumentarer* arrives as 24 of
+      its 134 titles and the row simply ends.
+    * `/recommendations/{id}?item_limit=` refuses `200` with a `400` and is stable from `35`
+      upwards, because the row itself is 35 titles.
+
+  license:
+    name: Documentation only — the service is DR's
+    url: https://www.dr.dk/om-dr/about-dr/licenser
+
+servers:
+  - url: https://prod95.dr-massive.com/api
+    description: The television product service (what this app reads)
+  - url: https://api.drtv-platform.dr.dk/api
+    description: The web product service (`device=web`, what dr.dk/drtv reads)
+  - url: https://login.dr.dk
+    description: OIDC, for the device-code sign-in
+
+security: []
+
+tags:
+  - name: Front page
+    description: The composition of the page, and the rows it names.
+  - name: Catalogue
+    description: Items, search, schedules.
+  - name: Playback
+    description: Which file to hand to a player.
+  - name: Sign-in
+    description: Device-code OIDC, then two trades for DR's own tokens.
+  - name: Account
+    description: The roster, the profile seat, and what has been watched.
+  - name: Personal rows
+    description: Rows computed for a profile; the one thing a signed-out viewer cannot have.
+  - name: Web edition
+    description: What dr.dk/drtv does that the television service will not tell you.
+
+paths:
+  /page:
+    get:
+      tags: [Front page]
+      operationId: frontPage
+      summary: The composed front page
+      description: |
+        Nineteen entries on television, in DR's own order: the hero band, a link strip,
+        `Nye programmer`, `ContinueWatching`, a personal row, `Nyheder`, `Bookmarks`, … Each entry
+        names its list; the items themselves arrive separately through `/lists` or
+        `/recommendations/{id}`.
+
+        On the web service the same route answers **nine** entries and none of them is
+        `Nye programmer`, which is why a client that wants the site's page reads the markup instead
+        (see `GET /drtv`).
+
+        `sub=Registered` is what makes DR compose the signed-in page (`Se videre`, `Mest sete lige
+        nu`); without it the anonymous page has neither.
+      parameters:
+        - $ref: '#/components/parameters/DeviceHbbtv'
+        - $ref: '#/components/parameters/Distributor'
+        - $ref: '#/components/parameters/FfTelevision'
+        - $ref: '#/components/parameters/GeoLocation'
+        - $ref: '#/components/parameters/Lang'
+        - $ref: '#/components/parameters/Segments'
+        - name: path
+          in: query
+          required: true
+          description: The universe's path — `/` for the general catalogue.
+          schema:
+            type: string
+            default: /
+          example: /
+        - name: sub
+          in: query
+          schema:
+            type: string
+            enum: [Registered, Anonymous2]
+          example: Registered
+        - name: list_page_size
+          in: query
+          description: Items inlined per list. `100` is the ceiling; `120` is refused.
+          schema:
+            type: integer
+            maximum: 100
+            default: 100
+        - name: max_list_prefetch
+          in: query
+          description: How many of the leading lists are inlined at all.
+          schema:
+            type: integer
+            default: 3
+        - name: isDeviceAbroad
+          in: query
+          schema:
+            type: boolean
+            default: false
+        - name: isLive2VodSupported
+          in: query
+          schema:
+            type: boolean
+            default: false
+      responses:
+        '200':
+          description: The page and the rows it names.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Page'
+              example:
+                title: DRTV
+                path: /
+                entries:
+                  - type: HeroEntry
+                    title: null
+                    list:
+                      id: '4b82d861-a541-87be-b1db-7e7635b09ae6'
+                      title: 'header : DRH6 : entry-0'
+                      size: 12
+                      items: []
+                      customFields:
+                        PathIdSegment: drtv-hero-monday-0600-xmi9k
+                  - type: ListEntry
+                    title: Nye programmer
+                    list:
+                      id: cda0b411-469a-874e-ab43-940dbca01597
+                      title: Nye programmer
+                      size: 41
+                      items: []
+                  - type: RecommendationEntry
+                    title: Mest sete lige nu
+                    list:
+                      id: '486316'
+                      title: Mest sete lige nu
+                      size: 35
+                      items: []
+                      customFields:
+                        UsecaseId: most-watched
+
+  /lists:
+    get:
+      tags: [Front page]
+      operationId: lists
+      summary: One round trip for several rows
+      description: |
+        `ids` is a comma-separated CSV whose members may carry their own options:
+        `<id>|page_size=<n>`. Ask for the whole list — a row scrolls sideways and there is no next
+        page, so a smaller `page_size` is a silently shortened row.
+
+        This is the right address for an editorial row and the **wrong** one for a personal row:
+        a personal list answers `size: 0` and an empty array here, and is served by
+        `/recommendations/{id}` instead.
+
+        With `device=web` on the web host, the ids are the UUIDs the site's markup names; with
+        `device=hbbtv` on the television host they are numeric.
+      servers:
+        - url: https://prod95.dr-massive.com/api
+          description: The television product service
+        - url: https://api.drtv-platform.dr.dk/api
+          description: The web product service — send `device=web` and the site's UUID ids
+      parameters:
+        - name: ids
+          in: query
+          required: true
+          description: '`<id>|page_size=500` per member, `%2C` between members.'
+          schema:
+            type: string
+          example: '559086%7Cpage_size%3D500%2C273805%7Cpage_size%3D500'
+        - name: device
+          in: query
+          description: '`hbbtv` on the television host, `web` on the web host.'
+          schema:
+            type: string
+            enum: [hbbtv, web]
+            default: hbbtv
+        - $ref: '#/components/parameters/Distributor'
+        - $ref: '#/components/parameters/FfTelevision'
+        - $ref: '#/components/parameters/GeoLocation'
+        - $ref: '#/components/parameters/Lang'
+        - $ref: '#/components/parameters/Segments'
+      responses:
+        '200':
+          description: One list per requested id, in the order asked.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/List'
+
+  /recommendations/{listId}:
+    get:
+      tags: [Personal rows]
+      operationId: recommendations
+      summary: A row computed for the profile
+      description: |
+        `Mest sete lige nu` and its siblings. The front page only *names* these — the entry arrives
+        with a `size`, no items, and either the type `RecommendationEntry` or a list whose
+        `customFields.UsecaseId` is set.
+
+        **Requires the profile's token.** Without one DR answers `401`, which is why this is the one
+        front-page row a signed-out viewer cannot have; a client should ask anyway and drop the row
+        when the answer is empty, so a signed-in viewer's row does not appear and vanish.
+
+        `content_id` is the anchor item the row is computed against, and is left out on the front
+        page, where there is no anchor.
+      security:
+        - profile: []
+      parameters:
+        - name: listId
+          in: path
+          required: true
+          schema:
+            type: string
+          example: '486316'
+        - name: item_limit
+          in: query
+          description: Refused at `200` with a `400`; stable from `35` upwards.
+          schema:
+            type: integer
+            default: 100
+        - $ref: '#/components/parameters/Segments'
+        - name: sub
+          in: query
+          schema:
+            type: string
+            default: Registered
+        - name: content_id
+          in: query
+          description: The anchor item, when the row is asked for beside something.
+          schema:
+            type: string
+      responses:
+        '200':
+          description: The row, as a list.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/List'
+        '401':
+          description: No profile token — this row is personal and DR will not invent it.
+
+  /items/{itemId}:
+    get:
+      tags: [Catalogue]
+      operationId: item
+      summary: One item
+      description: |
+        `expand=children` wraps the item with its `seasons` or `episodes` list. That is the only
+        way to enumerate a show's seasons — there is no `/items/{id}/episodes` route — and the
+        inline count is `item_limit`-shaped, so a show with more children needs `expand=children`
+        with a limit past the count.
+
+        `Item.type` is what an item *is*: `program`, `season`, `series`, `episode`, `movie`, `live`.
+        A season's `title` is the **show's** title (sometimes with a `": "` qualifier), and
+        `seasonNumber` is its only discriminator — so a row of season tiles is a row of identical
+        names unless the number is drawn.
+      parameters:
+        - name: itemId
+          in: path
+          required: true
+          schema:
+            type: string
+          example: '631638'
+        - $ref: '#/components/parameters/DeviceTvLgWebos'
+        - name: expand
+          in: query
+          schema:
+            type: string
+            enum: [children]
+        - name: item_limit
+          in: query
+          schema:
+            type: integer
+            default: 100
+      responses:
+        '200':
+          description: The item.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Item'
+        '404':
+          description: '`{"code":…,"message":"Item was not found"}`'
+
+  /items/{itemId}/videos:
+    get:
+      tags: [Playback]
+      operationId: videos
+      summary: The renditions a title offers
+      description: |
+        Requires `device=tv_lg_webos`. Any other `device` answers
+        `{"code":…,"message":"Item was not found"}` — the item exists, the stream list is refused,
+        and the message says the wrong thing.
+
+        `resolution` is DR's enum `HD-4K | HD-1080 | HD-720 | SD | External`; the UHD rung is
+        spelled `HD-4K`, not `UHD-2160`. This client never asks below HD, because the catalogue has
+        nothing there: probed 2026-10-25, `HD-720` and `SD` answer
+        `404 {"code":8009,"message":"Ingen filer"}`.
+
+        A title may ship two renditions with the same `resolution` and `format`, one of them the
+        audio-described cut, and `accessService` is the only field that tells them apart. Picking by
+        resolution alone plays the described cut. Treat described audio as a **preference, not a
+        filter** — a title that ships only that one must still play.
+      parameters:
+        - name: itemId
+          in: path
+          required: true
+          schema:
+            type: string
+          example: '631642'
+        - $ref: '#/components/parameters/DeviceTvLgWebos'
+        - name: delivery
+          in: query
+          schema:
+            type: string
+            enum: [stream, download]
+            default: stream
+        - name: resolution
+          in: query
+          description: DR's own enum. `HD-4K` is the top rung; a title without one falls back.
+          schema:
+            type: string
+            enum: [HD-4K, HD-1080, HD-720, SD, External]
+            default: HD-4K
+        - name: formats
+          in: query
+          schema:
+            type: string
+            enum: [hls, dash]
+            default: hls
+      responses:
+        '200':
+          description: The files, best first.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/File'
+              example:
+                - url: https://…/stream_fmp4/master_manifest.m3u8
+                  format: hls
+                  resolution: HD-1080
+                  drm: PlayReady
+                  isStreamLive: false
+                  accessService: Standard
+                  subtitles:
+                    - language: da
+                      link: https://…/subtitle.vtt
+                  timeCodes:
+                    - timeCodeType: Intro
+                      startTime: 12
+                      endTime: 58
+        '400':
+          description: An enum value DR does not accept, e.g. `resolution=UHD-2160`.
+        '404':
+          description: '`{"code":8009,"message":"Ingen filer"}` — no file at that rung.'
+
+  /v2/search:
+    get:
+      tags: [Catalogue]
+      operationId: search
+      summary: Search the catalogue
+      description: |
+        **`/v2/search`, one version ahead of every other read** — `/search`, `/v1/search` and
+        `/search/v2` all answer `405`.
+
+        The term parameter is **`term`**, not `q`; `/search?q=` says
+        `query requires property "term"`.
+
+        `sessionId` is required and is **client-generated** — a v4 UUID made on first visit and
+        reused. It is not a server session, but the shape is parsed: DR's own stored playback
+        `session_id` (36 unbroken hex characters) is refused with a `400`.
+
+        `group=true` produces the named sections below rather than one flat list.
+        `sub=Anonymous2` is how the endpoint is told the caller is signed out; with a profile token
+        it is omitted.
+
+        `segments` must be the seated profile's universe, the same one the front page is asked for
+        with. A child's profile searching the adult catalogue is exactly the bug that comes of
+        hard-coding it.
+      parameters:
+        - name: term
+          in: query
+          required: true
+          schema:
+            type: string
+          example: klassen
+        - name: sessionId
+          in: query
+          required: true
+          description: A v4 UUID, made by the client and reused.
+          schema:
+            type: string
+            format: uuid
+        - name: group
+          in: query
+          schema:
+            type: boolean
+            default: true
+        - name: sub
+          in: query
+          description: '`Anonymous2` when there is no profile token.'
+          schema:
+            type: string
+            enum: [Anonymous2, Registered]
+        - $ref: '#/components/parameters/DeviceTvLgWebos'
+        - $ref: '#/components/parameters/Lang'
+        - $ref: '#/components/parameters/Segments'
+        - name: ff
+          in: query
+          schema:
+            type: string
+            default: idp%2Cldp%2Crpt
+      responses:
+        '200':
+          description: The result, in sections.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SearchReply'
+        '400':
+          description: A missing `term`, or a `sessionId` that is not uuid-shaped.
+        '405':
+          description: Any path other than `/v2/search`.
+
+  /schedules:
+    get:
+      tags: [Catalogue]
+      operationId: schedules
+      summary: What a channel is showing
+      description: |
+        Live television is out of scope for this client, but the route is here because it is the
+        only one that answers "what is on now", and a schedule slot carries a full `Item`.
+      parameters:
+        - name: channels
+          in: query
+          required: true
+          schema:
+            type: string
+          example: dr1
+        - name: date
+          in: query
+          required: true
+          schema:
+            type: string
+            format: date
+          example: '2026-11-30'
+        - name: hour
+          in: query
+          schema:
+            type: integer
+            default: 0
+        - name: duration
+          in: query
+          description: Hours of schedule to return.
+          schema:
+            type: integer
+            default: 24
+      responses:
+        '200':
+          description: One entry per channel.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ChannelSchedule'
+
+  /oidc/device/authorize:
+    post:
+      tags: [Sign-in]
+      operationId: deviceAuthorize
+      summary: Start a device-code sign-in
+      description: |
+        Step 1 of three. Answers a `user_code` a person types at `verification_uri`, and the
+        `verification_uri_complete` already carries it: `https://www.dr.dk/aktiver?code=ABCD-EFGH`.
+        That complete URL is the one to show, because it is the one that does not need typing.
+      servers:
+        - url: https://login.dr.dk
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [client_id]
+              properties:
+                client_id:
+                  type: string
+                  description: The television client's id.
+                  default: '65c09e7c9e45093875c29879'
+                scope:
+                  type: string
+                  default: openid offline_access
+      responses:
+        '200':
+          description: The code to show, and how often to ask.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeviceCode'
+
+  /oidc/token:
+    post:
+      tags: [Sign-in]
+      operationId: oidcToken
+      summary: Poll for the sign-in, or refresh it
+      description: |
+        Step 2 (poll) and step 4 (refresh) are the same route with different grants.
+
+        **Poll** with `grant_type=urn:ietf:params:oauth:grant-type:device_code` every
+        `interval` seconds: `authorization_pending` and `slow_down` are answers, not failures.
+        **Refresh** with `grant_type=refresh_token`. A dead refresh token is not recoverable — DR
+        says `invalid_grant` and the only fix is a new device-code sign-in — so a session that
+        cannot refresh should be reported to the viewer rather than retried.
+      servers:
+        - url: https://login.dr.dk
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [grant_type, client_id]
+              properties:
+                grant_type:
+                  type: string
+                  enum:
+                    - urn:ietf:params:oauth:grant-type:device_code
+                    - refresh_token
+                device_code:
+                  type: string
+                  description: Required while polling.
+                refresh_token:
+                  type: string
+                  description: Required while refreshing.
+                client_id:
+                  type: string
+                  default: '65c09e7c9e45093875c29879'
+      responses:
+        '200':
+          description: Tokens, or a stated reason they are not ready.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TokenReply'
+
+  /authorization/exchange:
+    post:
+      tags: [Sign-in]
+      operationId: exchange
+      summary: Trade the OIDC tokens for DR's own
+      description: |
+        Step 3. The OIDC pair buys two DR tokens: an **account** token, which can list the
+        profiles, and a **profile** token, which reads and writes that profile's progress and its
+        personal rows. Only the profile token is worth sending to `/account/profile/*`.
+
+        The refresh token worth keeping is the **OIDC** one — DR's own pair is re-bought by
+        exchanging again, so the OIDC refresh is the only long-lived secret in the session.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [accessToken, identityToken]
+              properties:
+                accessToken:
+                  type: string
+                identityToken:
+                  type: string
+                scopes:
+                  type: array
+                  items:
+                    type: string
+                    enum: [Catalog, Commerce, Settings, Playback]
+                  default: [Catalog, Commerce, Settings, Playback]
+                device:
+                  type: string
+                  default: tv_lg_webos
+                optout:
+                  type: boolean
+                  default: false
+      responses:
+        '200':
+          description: DR's account and profile tokens.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TokenPair'
+
+  /authorization/profile:
+    post:
+      tags: [Sign-in]
+      operationId: seatProfile
+      summary: Seat a profile
+      description: |
+        Re-buys the **profile** token for a chosen profile id, against the account token. This is
+        what a profile switch is: the account token does not change, the profile token does.
+
+        A stored session with an empty `profile_id` is a session that was exchanged but never
+        seated — it can read the roster and nothing else.
+      security:
+        - account: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [profileId]
+              properties:
+                profileId:
+                  type: string
+                scopes:
+                  type: array
+                  items:
+                    type: string
+                  default: [Catalog]
+      responses:
+        '200':
+          description: A profile token.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TokenPair'
+
+  /account:
+    get:
+      tags: [Account]
+      operationId: profiles
+      summary: The profile roster
+      description: |
+        The account token's one job besides seating a profile. The reply is a roster of profiles
+        with ids, names and colours — and, on a child's, a PIN.
+      security:
+        - account: []
+      parameters:
+        - $ref: '#/components/parameters/DeviceHeader'
+      responses:
+        '200':
+          description: The roster. The shape has been seen both as an object with a `profiles` (or `items`) array and as a bare array, so parse it loosely.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        '401':
+          description: No account token, or one DR will not accept.
+
+  /account/profile/watched:
+    get:
+      tags: [Account]
+      operationId: watched
+      summary: What the profile has watched, by item
+      description: |
+        A map from item id to position, which is what draws a progress bar on a tile. Empty — not
+        an error — when there is nothing to say, so a client can ask unconditionally and let a
+        missing bar be a missing bar.
+      security:
+        - profile: []
+      parameters:
+        - $ref: '#/components/parameters/DeviceHeader'
+      responses:
+        '200':
+          description: Item id to progress.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties:
+                  $ref: '#/components/schemas/Watch'
+    delete:
+      tags: [Account]
+      operationId: unwatch
+      summary: Un-watch, by deleting the records from the collection
+      description: |
+        Filtered by `?item_ids=` — the *collection*, not the member. `DELETE
+        /account/profile/watched/{itemId}` answers `405`, and a `PUT` at position 0 does not
+        un-watch: it writes position 0 into a record whose `isFullyWatched` stays `true`.
+      security:
+        - profile: []
+      parameters:
+        - name: item_ids
+          in: query
+          required: true
+          description: A `%2C`-separated CSV of item ids.
+          schema:
+            type: string
+          example: '631638%2C631642'
+        - $ref: '#/components/parameters/DeviceHeader'
+      responses:
+        '200':
+          description: Removed.
+        '405':
+          description: Addressed as a member instead of the collection.
+
+  /account/profile/watched/{itemId}:
+    put:
+      tags: [Account]
+      operationId: setWatched
+      summary: Record a position
+      description: The position is in **seconds**, as a query parameter, with an empty JSON body.
+      security:
+        - profile: []
+      parameters:
+        - name: itemId
+          in: path
+          required: true
+          schema:
+            type: string
+          example: '631638'
+        - name: position
+          in: query
+          required: true
+          schema:
+            type: integer
+            minimum: 0
+        - $ref: '#/components/parameters/DeviceHeader'
+      requestBody:
+        description: '`{}` — the position lives in the query string, not the body.'
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+      responses:
+        '200':
+          description: Recorded.
+
+  /account/profile/{listPath}/list:
+    get:
+      tags: [Account]
+      operationId: accountList
+      summary: '`Se videre` and `Gemte`'
+      description: |
+        `listPath` is `continue-watching` (`Se videre`: started and unfinished, most recent first)
+        or `bookmarks` (`Gemte`). The reply is `{…, items: [...]}`, where `items` are full items.
+      security:
+        - profile: []
+      parameters:
+        - name: listPath
+          in: path
+          required: true
+          schema:
+            type: string
+            enum: [continue-watching, bookmarks]
+        - $ref: '#/components/parameters/DeviceHeader'
+      responses:
+        '200':
+          description: The list.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccountList'
+
+  /drtv:
+    get:
+      tags: [Web edition]
+      operationId: sitePage
+      summary: The site's front page, in the site's order
+      description: |
+        **Not an API.** The order and membership of dr.dk/drtv's thirty-nine rows exist nowhere but
+        in the rendered markup, so a client that wants the page as viewers see it reads this HTML
+        and takes the `"entries":` array out of it.
+
+        The reason is measured: on the web service, `/page?sub=Registered` answers nine entries and
+        none of them is `Nye programmer`. The site ships thirty-nine. The composition is editorial
+        and per-device, and only the markup carries the whole of it.
+
+        Two details that cost time:
+
+        * There are several `"entries":` arrays in the document; the page's is the longest one.
+        * The array is extracted by balancing `[` against `]` **outside strings** — a description
+          containing a `]` truncates a naive regex.
+      servers:
+        - url: https://www.dr.dk
+      responses:
+        '200':
+          description: The page as HTML, with its entry list inline.
+          content:
+            text/html:
+              schema:
+                type: string
+
+components:
+  securitySchemes:
+    profile:
+      type: http
+      scheme: bearer
+      description: The **profile** token from `/authorization/exchange`, or re-bought by `/authorization/profile`. Reads progress, personal rows and account lists.
+    account:
+      type: http
+      scheme: bearer
+      description: The **account** token from `/authorization/exchange`. Lists and seats profiles; cannot read progress.
+
+  parameters:
+    DeviceTvLgWebos:
+      name: device
+      in: query
+      required: true
+      description: The webOS client. `/items/{id}/videos` refuses anything else by claiming the item does not exist.
+      schema:
+        type: string
+        default: tv_lg_webos
+    DeviceHbbtv:
+      name: device
+      in: query
+      description: '`hbbtv` composes the television edition, `web` the web one.'
+      schema:
+        type: string
+        enum: [hbbtv, web]
+        default: hbbtv
+    DeviceHeader:
+      name: device
+      in: header
+      description: The same client identity, as a header, on the account routes.
+      schema:
+        type: string
+        default: tv_lg_webos
+    Distributor:
+      name: distributor
+      in: query
+      schema:
+        type: string
+        default: primary
+    FfTelevision:
+      name: ff
+      in: query
+      description: The television client's feature flags. The web client's list is shorter (`idp,ldp,rpt`).
+      schema:
+        type: string
+        default: idp%2Cldp%2Crpt%2Csv2%2Cdpl%2Ccd
+    GeoLocation:
+      name: geoLocation
+      in: query
+      schema:
+        type: string
+        default: dk
+    Lang:
+      name: lang
+      in: query
+      schema:
+        type: string
+        default: da
+    Segments:
+      name: segments
+      in: query
+      required: true
+      description: |
+        The **universe** the seated profile belongs to — `drtv` for the adult catalogue, or
+        `<world>,optedout` for a child's (`minisjang`, `ramasjang`, `ultra`). Not a constant: with
+        `segments=drtv` DR composes the adult page for every profile, which is how a child's tile
+        once led to the parent's catalogue.
+      schema:
+        type: string
+      example: drtv,optedout
+
+  schemas:
+    Page:
+      type: object
+      description: A composed page. `entries` is the composition; the items live one request away.
+      properties:
+        id:
+          type: string
+        title:
+          type: string
+          description: Often null — the television page names itself only in its first entry.
+        path:
+          type: string
+        key:
+          type: string
+        isStatic:
+          type: boolean
+        isSystemPage:
+          type: boolean
+        metadata:
+          type: object
+          additionalProperties: true
+        customFields:
+          type: object
+          additionalProperties: true
+        entries:
+          type: array
+          items:
+            $ref: '#/components/schemas/Entry'
+
+    Entry:
+      type: object
+      description: |
+        One row on the page. `type` says what kind of row (`HeroEntry`, `ListEntry`,
+        `RecommendationEntry`, `ContinueWatching`, `Bookmarks`, `CustomEntry`, …) and decides which
+        endpoint serves its items.
+      properties:
+        type:
+          type: string
+        title:
+          type: [string, 'null']
+          description: |
+            The row's heading, when it has one. DR's own hero is untitled: it is recognised by
+            `list.customFields.PathIdSegment` containing `hero` instead.
+        template:
+          type: string
+        list:
+          $ref: '#/components/schemas/List'
+        item:
+          $ref: '#/components/schemas/Item'
+        customFields:
+          type: object
+          additionalProperties: true
+
+    List:
+      type: object
+      description: A row of items — editorial, personal, or a show's children.
+      properties:
+        id:
+          type: string
+          description: Numeric on the television service, a UUID on the web one.
+        title:
+          type: string
+        path:
+          type: string
+        description:
+          type: [string, 'null']
+        size:
+          type: integer
+          description: The row's real length. It is the only signal that an inline `items` array is truncated.
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Item'
+        paging:
+          type: object
+          additionalProperties: true
+        customFields:
+          type: object
+          additionalProperties: true
+          description: |
+            `UsecaseId` marks a personal row. `PathIdSegment` names the row's place in the site's
+            url space, and contains `hero` for the hero band — the only reliable tell, because the
+            band is untitled.
+
+    Item:
+      type: object
+      description: |
+        A programme, season, series, episode, film — or a live stream. Fields not listed here exist
+        in the payload and are not relied on; unknown fields are ignored by design, because DR adds
+        them freely.
+      properties:
+        id:
+          type: string
+          description: Numeric on television, a UUID on the web edition (see `path`).
+        type:
+          type: string
+          enum: [program, season, series, episode, movie, live]
+        title:
+          type: string
+          description: |
+            For a season, the **show's** title (sometimes with a `": "` qualifier) — a season's own
+            number is in `seasonNumber`, not here.
+        description:
+          type: string
+        shortDescription:
+          type: string
+        tagline:
+          type: string
+        path:
+          type: string
+          description: The site's path. On a web item its last `/` or `_` segment is the numeric id the television service speaks.
+        duration:
+          type: integer
+          description: Seconds.
+        releaseYear:
+          type: [integer, 'null']
+          description: |
+            A **production** year, not an availability date. It must not be treated like an
+            episode's `AvailableFrom`.
+        images:
+          $ref: '#/components/schemas/Images'
+        genres:
+          type: array
+          items:
+            $ref: '#/components/schemas/Genre'
+        customId:
+          type: string
+        availability:
+          type: string
+          description: '`ComingSoon` is a title the page advertises before it can play — the hero''s first slide is usually one.'
+        episodeNumber:
+          type: integer
+        episodeName:
+          type: string
+        episodeCount:
+          type: integer
+        availableEpisodeCount:
+          type: integer
+        seasonNumber:
+          type: integer
+          description: The only thing that tells two season tiles of the same show apart.
+        seasonId:
+          type: string
+        showId:
+          type: string
+        seasons:
+          $ref: '#/components/schemas/List'
+        episodes:
+          $ref: '#/components/schemas/List'
+        customFields:
+          type: object
+          additionalProperties: true
+          description: |
+            Where the client-specific signals live, as strings: `ContextualTitleExtraDetails`
+            (already Copenhagen local time — unlike `AvailableFrom`, which is UTC),
+            `PlayButtonExtraDetails`, `IsSeasonDRMPlayoutRequired`,
+            `IsSeriesDRMPlayoutRequired`.
+        live:
+          type: object
+          additionalProperties: true
+          description: Present on live items; out of scope for this client.
+
+    Images:
+      type: object
+      properties:
+        tile:
+          type: string
+          description: 16:9, with the title often burned in.
+        wallpaper:
+          type: string
+          description: 1920×1080. The hero's art.
+        poster:
+          type: string
+          description: Portrait. For a poster wall.
+        logo:
+          type: string
+        still:
+          type: string
+          description: An episode's own frame. Hero items do not carry one.
+
+    Genre:
+      type: object
+      properties:
+        title:
+          type: string
+          description: '`ukendt` means unknown and must never be shown.'
+
+    File:
+      type: object
+      description: One rendition. A title may offer several.
+      properties:
+        url:
+          type: string
+          description: An HLS master playlist.
+        format:
+          type: string
+          enum: [hls, dash]
+        resolution:
+          type: string
+          description: '`HD-4K`, `HD-1080`, `HD-720`, `SD` or `External`.'
+        drm:
+          type: string
+          description: |
+            `PlayReady`, on files whose manifests are `METHOD=AES-128`. **A label, not a verdict**:
+            an AES-128 segment key is decrypted by the player, and no CDM is involved. A client
+            should prefer an unencrypted file where a title ships both, and still play this one.
+        isStreamLive:
+          type: boolean
+        accessService:
+          type: string
+          description: |
+            Distinguishes the standard cut from the audio-described one (`SpokenSubtitles`) when
+            both carry the same `resolution` and `format`.
+        subtitles:
+          type: array
+          items:
+            $ref: '#/components/schemas/Subtitle'
+        timeCodes:
+          type: array
+          items:
+            $ref: '#/components/schemas/TimeCode'
+
+    Subtitle:
+      type: object
+      properties:
+        link:
+          type: string
+        language:
+          type: string
+
+    TimeCode:
+      type: object
+      description: DR's own chapter marks, useable as skip segments.
+      properties:
+        timeCodeType:
+          type: string
+          description: '`Intro`, `EndCredit`, `Summary` — and `Credits`, which older payloads said.'
+        startTime:
+          type: integer
+          description: Seconds.
+        endTime:
+          type: integer
+
+    Watch:
+      type: object
+      properties:
+        position:
+          type: integer
+          description: Seconds into the item.
+        isFullyWatched:
+          type: boolean
+
+    AccountList:
+      type: object
+      description: The shape `/account/profile/*/list` answers with.
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Item'
+        size:
+          type: integer
+        paging:
+          type: object
+          additionalProperties: true
+
+    SearchReply:
+      type: object
+      description: |
+        The grouped search reply. `playable` mixes films and episodes, which is what DR's own
+        search page lists first; `people` and the sports sections are a different shape and are
+        not modelled here.
+      properties:
+        term:
+          type: string
+        total:
+          type: integer
+        playable:
+          $ref: '#/components/schemas/SearchGroup'
+        series:
+          $ref: '#/components/schemas/SearchGroup'
+        movies:
+          $ref: '#/components/schemas/SearchGroup'
+        tv:
+          $ref: '#/components/schemas/SearchGroup'
+
+    SearchGroup:
+      type: object
+      properties:
+        id:
+          type: string
+        title:
+          type: string
+        total:
+          type: integer
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Item'
+
+    ChannelSchedule:
+      type: object
+      properties:
+        channel_id:
+          type: string
+        schedules:
+          type: array
+          items:
+            type: object
+            properties:
+              start_date:
+                type: string
+                format: date-time
+              item:
+                $ref: '#/components/schemas/Item'
+
+    DeviceCode:
+      type: object
+      properties:
+        user_code:
+          type: string
+          example: ABCD-EFGH
+        device_code:
+          type: string
+        verification_uri:
+          type: string
+          example: https://www.dr.dk/aktiver
+        verification_uri_complete:
+          type: string
+          description: The same page with the code already in it — the one to show, since it needs no typing.
+          example: https://www.dr.dk/aktiver?code=ABCD-EFGH
+        expires_in:
+          type: integer
+          description: Seconds.
+        interval:
+          type: integer
+          description: Seconds between polls.
+
+    TokenReply:
+      type: object
+      description: A success carries the three OIDC tokens; a not-yet carries `error` instead.
+      properties:
+        access_token:
+          type: string
+        id_token:
+          type: string
+        refresh_token:
+          type: string
+        token_type:
+          type: string
+        expires_in:
+          type: integer
+        error:
+          type: string
+          description: '`authorization_pending` and `slow_down` while polling; `invalid_grant` when a refresh token is dead, which no retry fixes.'
+
+    TokenPair:
+      type: object
+      description: DR's own tokens, as `/authorization/exchange` and `/authorization/profile` answer them.
+      properties:
+        account:
+          type: string
+          description: Lists and seats profiles.
+        profile:
+          type: string
+          description: Reads and writes one profile's progress and personal rows.
+        sessionId:
+          type: string
+        userId:
+          type: string
