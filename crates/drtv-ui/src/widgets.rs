@@ -293,9 +293,29 @@ pub fn shelf(
     }
 
     let id = egui::Id::unique(egui::IdSalt::new(&shelf.id));
+    let clicked = row_of(ui, id, shelf.items.len(), width * 1.5, &mut |ui, index| {
+        poster(ui, &shelf.items[index], images, width).clicked()
+    });
+    if let Some(index) = clicked {
+        on_open(&shelf.items[index]);
+    }
+    ui.add_space(14.0);
+}
+
+/// One sideways row: the scroll area, the wheel that belongs to it rather than to the page, the soft
+/// edges, and the chevrons. `art_height` is only where the chevrons sit — a poster row and a row of
+/// 16:9 cards put them at different heights. Returns the index the viewer clicked, if any.
+pub(crate) fn row_of(
+    ui: &mut Ui,
+    id: egui::Id,
+    len: usize,
+    art_height: f32,
+    draw: &mut dyn FnMut(&mut Ui, usize) -> bool,
+) -> Option<usize> {
     // The offset we asked for is the offset a drag left behind: pass it back in, so the wheel and
     // the arrows do not fight over who owns the row.
     let offset = ui.data(|d| d.get_temp::<f32>(id)).unwrap_or(0.0);
+    let mut clicked = None;
     let out = egui::ScrollArea::horizontal()
         .id_salt(id)
         .horizontal_scroll_offset(offset)
@@ -308,9 +328,9 @@ pub fn shelf(
         .show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 12.0;
-                for card in &shelf.items {
-                    if poster(ui, card, images, width).clicked() {
-                        on_open(card);
+                for index in 0..len {
+                    if draw(ui, index) {
+                        clicked = Some(index);
                     }
                 }
             });
@@ -347,8 +367,8 @@ pub fn shelf(
         // that still has posters past it. Centred on the art, not on art plus caption: a chevron
         // floating under the posters reads as belonging to the row below.
         if hovered {
-            let centre_y = row.top() + width * 0.75;
-            let step = (row.width() * 0.8).max(width * 2.0);
+            let centre_y = row.top() + art_height * 0.5;
+            let step = (row.width() * 0.8).max(art_height * 1.34);
             if offset > 1.0
                 && chevron(
                     ui,
@@ -372,8 +392,7 @@ pub fn shelf(
         }
     }
     ui.data_mut(|d| d.insert_temp(id, offset));
-
-    ui.add_space(14.0);
+    clicked
 }
 
 /// The row's share of this frame's wheel input, in the offset's own direction. A trackpad's
@@ -428,6 +447,58 @@ pub enum HeroAction {
     Slide(usize),
 }
 
+/// How much of itself the band shows. A prototype compares two: the band DR draws, and a strip that
+/// keeps the art and the buttons and drops the copy.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Look {
+    Band,
+    Thin,
+}
+
+impl Look {
+    fn height(self, width: f32) -> f32 {
+        match self {
+            // A band, not a billboard. DR's own hero is the tallest thing on the page and it is easy
+            // to make it the *only* thing on the page; at this height the first two shelves are still
+            // in view, which is the point of a front page that lists what DR has.
+            Look::Band => (width * 0.20).clamp(150.0, 280.0),
+            Look::Thin => (width * 0.13).clamp(104.0, 168.0),
+        }
+    }
+
+    fn pad(self) -> f32 {
+        match self {
+            Look::Band => 28.0,
+            Look::Thin => 24.0,
+        }
+    }
+
+    fn title(self) -> f32 {
+        match self {
+            Look::Band => 25.0,
+            Look::Thin => 21.0,
+        }
+    }
+
+    fn buttons(self) -> f32 {
+        match self {
+            Look::Band => 36.0,
+            Look::Thin => 32.0,
+        }
+    }
+
+    fn copy(self) -> bool {
+        matches!(self, Look::Band)
+    }
+
+    fn fade(self) -> f32 {
+        match self {
+            Look::Band => 0.20,
+            Look::Thin => 0.34,
+        }
+    }
+}
+
 /// **DR's hero band**, which is the page's first entry and not a shelf at all.
 ///
 /// `progress` is how far this slide has got through its turn, 0–1, and draws the hairline along the
@@ -444,11 +515,23 @@ pub fn hero(
     can_play: bool,
     progress: f32,
 ) -> HeroAction {
+    hero_look(ui, card, art, images, slide, slides, can_play, progress, Look::Band)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn hero_look(
+    ui: &mut Ui,
+    card: &Card,
+    art: &str,
+    images: &Lookup<'_>,
+    slide: usize,
+    slides: usize,
+    can_play: bool,
+    progress: f32,
+    look: Look,
+) -> HeroAction {
     let width = ui.available_width();
-    // A band, not a billboard. DR's own hero is the tallest thing on the page and it is easy to make
-    // it the *only* thing on the page; at this height the first two shelves are still in view, which
-    // is the point of a front page that lists what DR has. 5:1 at 1180 points, 5.1:1 at 1440.
-    let height = (width * 0.20).clamp(150.0, 280.0);
+    let height = look.height(width);
     let (rect, response) = ui.allocate_exact_size(vec2(width, height), Sense::click());
     let painter = ui.painter().clone();
 
@@ -463,30 +546,30 @@ pub fn hero(
     }
     // The double pass the detail page's hero uses: one linear gradient leaves the copy on a bright
     // scene at about 40% black, and white text needs more than that.
-    let fade = Rect::from_min_max(pos2(rect.left(), rect.top() + height * 0.20), rect.max);
+    let fade = Rect::from_min_max(pos2(rect.left(), rect.top() + height * look.fade()), rect.max);
     gradient(ui, fade, Color32::TRANSPARENT, BG);
     gradient(ui, fade, Color32::TRANSPARENT, BG);
 
     // Copy is measured upwards from a fixed button row, so a one-line title and a two-line one both
     // sit on the same baseline and the band does not jump as it rotates.
-    const PAD: f32 = 28.0;
+    let pad = look.pad();
     let text_width = (width * 0.52).clamp(320.0, 660.0);
     // The title is set larger than the copy, so the width that fits two lines of description clips a
     // name that would otherwise fit. They are measured apart: the band has room, and a hero whose own
     // title is cut in half is the first thing a viewer sees.
     let title_width = (width * 0.70).clamp(320.0, 880.0);
-    let buttons_top = rect.bottom() - PAD - 36.0;
+    let buttons_top = rect.bottom() - pad - look.buttons();
 
     let kicker = card.kicker();
     let kicker = (!kicker.is_empty())
         .then(|| painter.layout_no_wrap(kicker, theme::regular(12.0), TEXT_DIM));
-    let title_font = theme::semibold(25.0);
+    let title_font = theme::semibold(look.title());
     let title = painter.layout_no_wrap(
         truncate(&painter, &card.title, &title_font, title_width),
         title_font,
         TEXT,
     );
-    let description = (!card.description.is_empty()).then(|| {
+    let description = (look.copy() && !card.description.is_empty()).then(|| {
         painter.layout(card.description.clone(), theme::regular(13.0), TEXT_DIM, text_width)
     });
 
@@ -499,19 +582,21 @@ pub fn hero(
                 pos2(rect.left(), y - show),
                 vec2(width, show + 2.0),
             ))
-            .galley(pos2(rect.left() + PAD, y - show), galley.clone(), TEXT_DIM);
+            .galley(pos2(rect.left() + pad, y - show), galley.clone(), TEXT_DIM);
         y -= show + 10.0;
     }
     let title_height = title.size().y;
-    painter.galley(pos2(rect.left() + PAD, y - title_height), title, TEXT);
+    painter.galley(pos2(rect.left() + pad, y - title_height), title, TEXT);
     y -= title_height;
     if let Some(galley) = kicker {
-        painter.galley(pos2(rect.left() + PAD, y - galley.size().y - 8.0), galley, TEXT_DIM);
+        painter.galley(pos2(rect.left() + pad, y - galley.size().y - 8.0), galley, TEXT_DIM);
     }
 
     let mut action = HeroAction::None;
-    let buttons =
-        Rect::from_min_size(pos2(rect.left() + PAD, buttons_top), vec2(width - PAD * 2.0, 36.0));
+    let buttons = Rect::from_min_size(
+        pos2(rect.left() + pad, buttons_top),
+        vec2(width - pad * 2.0, look.buttons()),
+    );
     ui.scope_builder(
         UiBuilder::new().max_rect(buttons).layout(Layout::left_to_right(Align::Center)),
         |ui| {
@@ -528,9 +613,9 @@ pub fn hero(
     // Dots on the right of the same row, one per slide, big enough to hit.
     if slides > 1 {
         let step = 16.0;
-        let start = rect.right() - PAD - slides as f32 * step + step * 0.5;
+        let start = rect.right() - pad - slides as f32 * step + step * 0.5;
         for i in 0..slides {
-            let centre = pos2(start + i as f32 * step, buttons_top + 18.0);
+            let centre = pos2(start + i as f32 * step, buttons_top + look.buttons() * 0.5);
             let dot = if i == slide { TEXT } else { TEXT_FAINT };
             painter.circle_filled(centre, 3.2, dot);
             let hit = Rect::from_center_size(centre, vec2(step, 24.0));

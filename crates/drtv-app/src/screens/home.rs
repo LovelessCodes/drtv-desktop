@@ -4,8 +4,8 @@ use drtv_api::card::{Card, Kind, Shelf};
 use egui::{RichText, Ui};
 
 use crate::app::{DrtvApp, Load, Route};
-use crate::screens::{hero_pixels, poster_pixels, tile_width};
-use drtv_ui::{theme, widgets};
+use crate::screens::{hero_pixels, poster_pixels, tile_width, wide_pixels};
+use drtv_ui::{hero_lab, theme, widgets};
 
 impl DrtvApp {
     pub(crate) fn home_ui(&mut self, ui: &mut Ui) {
@@ -54,31 +54,69 @@ impl DrtvApp {
                     ui.add_space(4.0);
                     // DR's first entry is its hero band, not a shelf; the rows below it are the
                     // page's real order, so *Nye programmer* comes first as DR intends.
+                    // PROTOTYPE: `DRTV_HERO_LAB` swaps the band for the picker described in
+                    // `drtv_ui::hero_lab`; with the variable unset this is the band, as shipped.
+                    let look = self.hero_lab.unwrap_or(hero_lab::Variant::Band);
                     if let Some(shelf) = shelves.iter().find(|s| s.hero && !s.items.is_empty()) {
-                        let slide = self.hero_index % shelf.items.len();
-                        let card = &shelf.items[slide];
-                        let (w, h) = hero_pixels();
-                        let lookup = self.images.lookup(&self.workers, w, h);
-                        let art = hero_art(card);
-                        match widgets::hero(
-                            ui,
-                            card,
-                            &art,
-                            &lookup,
-                            slide,
-                            shelf.items.len(),
-                            can_play(card),
-                            progress,
-                        ) {
-                            widgets::HeroAction::None => {}
-                            widgets::HeroAction::Open => opened = Some(card.clone()),
-                            widgets::HeroAction::Play => play = Some(card.clone()),
-                            widgets::HeroAction::Slide(index) => {
-                                self.hero_index = index;
-                                self.hero_since = Some(now);
+                        match look {
+                            hero_lab::Variant::Row => {
+                                let (w, h) = wide_pixels(360.0);
+                                let lookup = self.images.lookup(&self.workers, w, h);
+                                hero_lab::row(ui, &shelf.items, &lookup, &mut |card| {
+                                    opened = Some(card.clone());
+                                });
+                            }
+                            hero_lab::Variant::Off => {}
+                            _ => {
+                                let slide = self.hero_index % shelf.items.len();
+                                let card = &shelf.items[slide];
+                                let (w, h) = hero_pixels();
+                                let lookup = self.images.lookup(&self.workers, w, h);
+                                let art = hero_art(card);
+                                let slides = shelf.items.len();
+                                let action = match look {
+                                    hero_lab::Variant::Thin => hero_lab::thin(
+                                        ui,
+                                        card,
+                                        &art,
+                                        &lookup,
+                                        slide,
+                                        slides,
+                                        can_play(card),
+                                        progress,
+                                    ),
+                                    hero_lab::Variant::Card => hero_lab::card(
+                                        ui,
+                                        card,
+                                        &art,
+                                        &lookup,
+                                        slide,
+                                        slides,
+                                        can_play(card),
+                                    ),
+                                    _ => widgets::hero(
+                                        ui,
+                                        card,
+                                        &art,
+                                        &lookup,
+                                        slide,
+                                        slides,
+                                        can_play(card),
+                                        progress,
+                                    ),
+                                };
+                                match action {
+                                    widgets::HeroAction::None => {}
+                                    widgets::HeroAction::Open => opened = Some(card.clone()),
+                                    widgets::HeroAction::Play => play = Some(card.clone()),
+                                    widgets::HeroAction::Slide(index) => {
+                                        self.hero_index = index;
+                                        self.hero_since = Some(now);
+                                    }
+                                }
+                                ui.add_space(22.0);
                             }
                         }
-                        ui.add_space(22.0);
                     }
                     // Built inside the scroll area so the borrow of the cache ends with the
                     // frame's painting, before the click below is allowed to change the route.
@@ -113,6 +151,10 @@ impl DrtvApp {
                 }
             }
         });
+        if let Some(mut variant) = self.hero_lab {
+            hero_lab::switcher(ui.ctx(), &mut variant);
+            self.hero_lab = Some(variant);
+        }
     }
 
     /// A click on any tile: the detail page, always — even for an episode. The player opens from the
