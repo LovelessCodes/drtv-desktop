@@ -410,7 +410,14 @@ fn episode_row(
     match images(url) {
         Some(texture) => {
             let uv = widgets::cover_uv(texture.size_vec2(), thumb.size());
-            ui.painter().image(texture.id(), thumb, uv, egui::Color32::WHITE);
+            widgets::rounded_image(
+                ui.painter(),
+                thumb,
+                texture.id(),
+                uv,
+                theme::RADIUS_SM,
+                egui::Color32::WHITE,
+            );
         }
         None => {
             ui.painter().rect_filled(thumb, theme::RADIUS_SM, SURFACE);

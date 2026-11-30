@@ -121,7 +121,14 @@ pub fn card(
     match images(art) {
         Some(texture) => {
             let uv = widgets::cover_uv(texture.size_vec2(), art_rect.size());
-            painter.image(texture.id(), art_rect, uv, egui::Color32::WHITE);
+            widgets::rounded_image(
+                &painter,
+                art_rect,
+                texture.id(),
+                uv,
+                theme::RADIUS,
+                egui::Color32::WHITE,
+            );
         }
         None => {
             painter.rect_filled(art_rect, theme::RADIUS, theme::SURFACE);
@@ -429,7 +436,7 @@ pub fn stage(
                 let uv = widgets::cover_uv(texture.size_vec2(), rect.size());
                 let tint =
                     egui::Color32::from_rgba_unmultiplied(255, 255, 255, (255.0 * weight) as u8);
-                painter.image(texture.id(), rect, uv, tint);
+                widgets::rounded_image(&painter, rect, texture.id(), uv, theme::RADIUS_SM, tint);
             }
             None => {
                 painter.rect_filled(rect, theme::RADIUS_SM, theme::SURFACE);

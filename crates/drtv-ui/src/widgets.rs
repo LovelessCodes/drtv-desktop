@@ -69,7 +69,7 @@ fn art_box(ui: &Ui, art: Rect, url: &str, images: &Lookup<'_>, title: &str, card
             // A raw texture draw, not `egui::Image`: the widget preserves the texture's aspect ratio
             // and would letterbox inside the tile. The uv rectangle is the crop, so the art fills.
             let uv = cover_uv(texture.size_vec2(), art.size());
-            painter.image(texture.id(), art, uv, Color32::WHITE);
+            rounded_image(painter, art, texture.id(), uv, radius, Color32::WHITE);
         }
         None => {
             painter.rect_filled(art, radius, SURFACE_HI);
@@ -766,6 +766,25 @@ pub fn gradient(ui: &Ui, rect: Rect, top: Color32, bottom: Color32) {
 /// sit on, which is how a hero keeps its copy legible without flattening the picture under a scrim.
 pub fn gradient_across(ui: &Ui, rect: Rect, left: Color32, right: Color32) {
     shaded(ui, rect, [left, right, left, right]);
+}
+
+/// **A rounded corner is a cut, not a hairline drawn over a square.** `Painter::image` fills the whole
+/// rectangle, so art drawn that way inside a rounded tile leaks four square corners of photograph
+/// under its own border. The texture goes through the rounded path instead — one `RectShape` with a
+/// brush, tessellated as the same rounded rectangle the border and the hover wash use, so the
+/// picture is cut by the corner rather than painted beneath it.
+pub fn rounded_image(
+    painter: &egui::Painter,
+    rect: Rect,
+    texture: egui::TextureId,
+    uv: Rect,
+    radius: CornerRadius,
+    tint: Color32,
+) {
+    if rect.width() <= 0.0 || rect.height() <= 0.0 {
+        return;
+    }
+    painter.add(egui::epaint::RectShape::filled(rect, radius, tint).with_texture(texture, uv));
 }
 
 /// Four corners, one mesh: both gradients above are this with two of the corners repeated.
