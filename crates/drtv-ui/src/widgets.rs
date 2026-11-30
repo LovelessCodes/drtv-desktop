@@ -471,6 +471,10 @@ pub fn hero(
     // sit on the same baseline and the band does not jump as it rotates.
     const PAD: f32 = 34.0;
     let text_width = (width * 0.52).clamp(320.0, 660.0);
+    // The title is set larger than the copy, so the width that fits two lines of description clips a
+    // name that would otherwise fit. They are measured apart: the band has room, and a hero whose own
+    // title is cut in half is the first thing a viewer sees.
+    let title_width = (width * 0.70).clamp(320.0, 880.0);
     let buttons_top = rect.bottom() - PAD - 42.0;
 
     let kicker = card.kicker();
@@ -478,7 +482,7 @@ pub fn hero(
         .then(|| painter.layout_no_wrap(kicker, theme::regular(12.5), TEXT_DIM));
     let title_font = theme::semibold(30.0);
     let title = painter.layout_no_wrap(
-        truncate(&painter, &card.title, &title_font, text_width),
+        truncate(&painter, &card.title, &title_font, title_width),
         title_font,
         TEXT,
     );

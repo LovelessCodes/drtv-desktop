@@ -45,7 +45,9 @@ next to the executable.
 
 ## What it does
 
-- The DRTV front page, in DR's own order, with its own shelves.
+- The DRTV front page as dr.dk/drtv composes it — its thirty-nine rows, its band, its order — with row
+  contents fetched from the service that names them. The television edition is the fallback, not the
+  default.
 - Search across DR's catalogue, grouped the way DR groups it.
 - Title pages: hero, description, seasons, episodes, resume points.
 - Playback, including the titles DR labels `PlayReady`. Those are the licensed films and series —
@@ -176,7 +178,8 @@ made without bringing the app forward cannot scroll for itself. The offset appli
 of the front page and is then forgotten, so it never fights the viewer's own scrolling.
 
 `cargo run -p drtv-api --example probe` prints the front page the way the app would draw it, which
-is the quickest way to tell a wire-format change from a UI bug.
+is the quickest way to tell a wire-format change from a UI bug. `--television` prints the other
+edition, which is what the app falls back to.
 
 ## Licence
 

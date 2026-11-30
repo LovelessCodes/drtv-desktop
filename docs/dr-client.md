@@ -112,3 +112,33 @@ it exists only in the markup of `https://www.dr.dk/drtv`.
 `8 stadier til et drab` is `availability: "ComingSoon"`: `/items/633648/videos` answers 400 on both
 `device=hbbtv` and `device=tv_lg_webos`. The first slide of dr.dk's band is a promo with no file
 behind it, which is why a hero slide must offer *Se mere* and not only *Afspil*.
+
+## Which front page this app draws, and where the base URLs come from
+
+The app draws the **web** edition — dr.dk/drtv's — and falls back to the television composition only
+if the site's markup can no longer be read, which it says in the log rather than hiding.
+
+Nothing negotiates between the two editions. There is no discovery call, no capability probe, no
+redirect: each client is *built* around one base URL.
+
+- the site's markup carries `env.CLIENT_SERVICE_URL='https://api.drtv-platform.dr.dk/api'` (with
+  `CLIENT_SERVICE_CDN_URL` the same) and `CLIENT_SERVER_ENV='prod'`;
+- the HbbTV bundle carries `curEnv` and `https://prod95.dr-massive.com/api`;
+- the site's page names `drtv-platform` 378 times and never `dr-massive`, `curEnv`, `apiBase`,
+  `swagger` or `discover`.
+
+One service, two editorial editions keyed by `device`. Routes, shapes and ids for the shared catalogue
+are identical — the same item is `633648` on both — while list ids are per edition: numeric on the
+television product (`559086`), UUIDs on the web one (`cda0b411-469a-874e-ab43-940dbca01597`).
+
+That leaves one thing that cannot be fetched as JSON: **the site's order of rows**. `/page?sub=Registered`
+answers nine entries on the web base, none of them *Nye programmer*, while the rendered page carries
+thirty-nine. So `drtv-api`'s `web` module reads the entry array out of the page's own markup
+(`crates/drtv-api/src/web.rs`), fetches each editorial row anonymously by its UUID, and rewrites every
+item's id to the numeric one its `path` ends in, because every other call in this client — detail,
+seasons, videos — goes to the television service where the catalogue lives under numeric ids.
+
+Two properties of the web payload the reader has to survive: it emits `null` where the television
+service omits a key (serde's `default` covers absence, not null — so nulls are stripped before
+parsing), and its hero entry is titled `header : DRH6 : entry-0`, a CMS template name, so the hero is
+identified by `customFields.PathIdSegment` rather than by the entry having no title.

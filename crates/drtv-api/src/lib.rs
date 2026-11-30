@@ -12,6 +12,7 @@ pub mod auth;
 pub mod card;
 pub mod date;
 pub mod session;
+pub mod web;
 
 /// Resolve a service base URL from an override, falling back to the measured default. The override
 /// exists so a host build can be pointed at a captured fixture server (`tests/mock_dr.py`).

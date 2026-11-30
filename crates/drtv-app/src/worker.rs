@@ -8,7 +8,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread::JoinHandle;
 
 use drtv_api::auth;
-use drtv_api::{api, card, date};
+use drtv_api::{api, card, date, web};
 
 /// A request from the UI thread.
 #[derive(Debug)]
@@ -248,11 +248,26 @@ fn api_command(cmd: Cmd) -> Option<Msg> {
             let stored = session();
             let universe = auth::universe();
             let watches = api::watched(&token(&stored));
-            let Some(page) = api::home(&universe) else {
-                return Some(Msg::Home {
-                    generation,
-                    result: Err("DR svarede ikke på forsiden".to_string()),
-                });
+            // **The front page is the site's, not the television box's.** DR composes both editions
+            // from one catalogue with one CMS, and they genuinely differ: thirty-nine rows on
+            // dr.dk/drtv against nineteen on the television service, with the same names over
+            // different lists. This app is a window on a desktop, so it shows the page a desktop
+            // shows — and falls back to the television composition only if the site's markup has
+            // moved, which is stated in the log rather than hidden.
+            let (page, web) = match web::page() {
+                Some(page) => (page, true),
+                None => {
+                    tracing::info!(
+                        "dr.dk's page could not be read; falling back to the television one"
+                    );
+                    let Some(page) = api::home(&universe) else {
+                        return Some(Msg::Home {
+                            generation,
+                            result: Err("DR svarede ikke på forsiden".to_string()),
+                        });
+                    };
+                    (page, false)
+                }
             };
             let mut shelves = card::shelves(&page, &watches);
             // `Se videre` and `Min liste` are the profile's own, and live behind a different
@@ -279,7 +294,10 @@ fn api_command(cmd: Cmd) -> Option<Msg> {
             }
             let pending = card::pending_list_ids(&shelves);
             if !pending.is_empty() {
-                let lists = api::lists(&pending, &universe);
+                // Each edition numbers its lists its own way — `559086` against a UUID — so the
+                // rows have to be asked for on the service that named them.
+                let lists =
+                    if web { web::lists(&pending) } else { api::lists(&pending, &universe) };
                 card::fill_lists(&mut shelves, &lists, &watches);
             }
             card::drop_empty(&mut shelves);

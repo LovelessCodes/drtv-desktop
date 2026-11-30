@@ -355,22 +355,25 @@ fn is_recommendation(entry: &api::Entry) -> bool {
 /// Whether a front-page entry is DR's **hero**, which its own client draws as a band and never as a
 /// row of posters.
 ///
-/// DR titles the entry with nothing and names its list's role itself: `customFields.PathIdSegment`
-/// reads `drtv-hero-monday-0600_148046`. Drawing that entry as a shelf invented a row DR does not
-/// have — twelve posters where DR has one title at a time — and it buried *Nye programmer*, which is
-/// the page's first real shelf.
+/// The role is stated once, by the list: `customFields.PathIdSegment` reads
+/// `drtv-hero-monday-0600_148046` — the scheduled hero slot, the same string on both editions of the
+/// page even though each edition keeps its own copy of the list. Drawing that entry as a shelf
+/// invented a row DR does not have — twelve posters where DR has one title at a time — and it buried
+/// *Nye programmer*, which is the page's first real shelf.
 ///
-/// The second entry carries a `PathIdSegment` too (`top-text-links--jul-_2__628181`) and is not a
-/// hero: every one of its items is a `link`, which [`wants_tile`] drops, so it is a strip of buttons
+/// The title takes no part in the test. The television edition sends none; the site calls the entry
+/// `header : DRH6 : entry-0`, which is the CMS template's name for the slot, not a heading.
+///
+/// The neighbouring entry carries a `PathIdSegment` too (`top-text-links--jul-_2__628181`) and is not
+/// a hero: every one of its items is a `link`, which [`wants_tile`] drops, so it is a strip of buttons
 /// rather than a band. It is left to fall away as an empty row.
 fn is_hero(entry: &api::Entry) -> bool {
-    entry.title.trim().is_empty()
-        && entry.list.as_ref().is_some_and(|list| {
-            list.custom_fields
-                .get("PathIdSegment")
-                .and_then(|value| value.as_str())
-                .is_some_and(|segment| segment.to_ascii_lowercase().contains("hero"))
-        })
+    entry.list.as_ref().is_some_and(|list| {
+        list.custom_fields
+            .get("PathIdSegment")
+            .and_then(|value| value.as_str())
+            .is_some_and(|segment| segment.to_ascii_lowercase().contains("hero"))
+    })
 }
 
 /// Whether an item belongs on a poster shelf. DR mixes editorial entries into a list — `link` rows
@@ -382,10 +385,15 @@ fn wants_tile(item: &api::Item) -> bool {
 }
 
 /// The ids of the shelves that name a list must be fetched with `/lists?ids=…`.
+/// The ids of the shelves that name a list must be fetched with `/lists?ids=…`.
+///
+/// Not the profile's own lists (a different endpoint answers those) and not a personal row (which
+/// only `/recommendations/{id}` fills). **An id is not a number any more**: the television service
+/// numbers its lists `559086`, the site's are UUIDs, and both are published by the same CMS.
 pub fn pending_list_ids(shelves: &[Shelf]) -> Vec<String> {
     shelves
         .iter()
-        .filter(|s| s.pending && !s.recommendation && is_numeric_list(&s.id))
+        .filter(|s| s.pending && !s.recommendation && user_list_path(&s.id).is_none())
         .map(|s| s.id.clone())
         .collect()
 }
@@ -393,10 +401,6 @@ pub fn pending_list_ids(shelves: &[Shelf]) -> Vec<String> {
 /// The ids of the shelves that must be fetched with `/recommendations/{id}` instead.
 pub fn pending_recommendations(shelves: &[Shelf]) -> Vec<String> {
     shelves.iter().filter(|s| s.pending && s.recommendation).map(|s| s.id.clone()).collect()
-}
-
-fn is_numeric_list(id: &str) -> bool {
-    !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit())
 }
 
 /// The shelves that name one of the **profile's own** lists.
@@ -925,6 +929,35 @@ mod tests {
         assert!(!shelves.iter().any(|s| s.id == "628181"), "a row of links is a button strip");
         assert_eq!(shelves[1].title, "Fortsæt", "Nye programmer is now the first shelf");
         assert!(!shelves[1].hero);
+    }
+
+    /// The site states the same hero under a UUID list id and titles the entry after its CMS
+    /// template (`header : DRH6 : entry-0`). Neither the id's shape nor the title decides anything:
+    /// the slot's `PathIdSegment` does, and it reads the same on both editions of the page.
+    #[test]
+    fn the_sites_hero_is_a_hero_under_its_template_title() {
+        let page: api::Page = serde_json::from_str(
+            r#"{"entries":[
+                 {"type":"ListEntry","title":"header : DRH6 : entry-0",
+                  "list":{"id":"4b82d861-a541-87be-b1db-7e7635b09ae6","size":12,
+                          "customFields":{"PathIdSegment":"drtv-hero-monday-0600_148046"},
+                          "items":[{"id":"633648","type":"program","title":"8 stadier"}]}},
+                 {"type":"ListEntry","title":"Fortsæt",
+                  "list":{"id":"cda0b411-469a-874e-ab43-940dbca01597","size":41}}
+               ]}"#,
+        )
+        .expect("page");
+        let shelves = shelves(&page, &BTreeMap::new());
+        assert!(shelves[0].hero, "the CMS template name for the slot is not a heading");
+        // A UUID list id is a list like any other, and it has to be asked for by that id — the
+        // band included, because the site's own page names its twelve slides and inlines none.
+        assert_eq!(
+            pending_list_ids(&shelves),
+            vec![
+                "4b82d861-a541-87be-b1db-7e7635b09ae6".to_string(),
+                "cda0b411-469a-874e-ab43-940dbca01597".to_string()
+            ]
+        );
     }
 
     #[test]
