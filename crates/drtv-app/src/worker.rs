@@ -282,6 +282,18 @@ fn api_command(cmd: Cmd) -> Option<Msg> {
                     })
                     .collect();
             card::fill_user_lists(&mut shelves, &owned, &watches);
+            // **Not every edition names the viewer's own row.** DR's web front page is composed as
+            // an experiment and `ContinueWatching` comes and goes with it; a signed-in viewer's
+            // half-watched programmes belong on their page either way, so the row is asked for and
+            // inserted under the band when today's composition left it out.
+            if !profile.is_empty() && !card::names_continue_watching(&shelves) {
+                let rows = api::user_list(&profile, "continue-watching");
+                if card::insert_continue_watching(&mut shelves, &rows, &watches) {
+                    tracing::info!(
+                        "today's edition left out \"Se videre\"; added it from the profile"
+                    );
+                }
+            }
             // `Mest sete lige nu` and the rest of DR's own rows are not lists at all: the page only
             // names them, and `/recommendations/{id}` — with the profile's token — is what fills
             // them. Without a seat this asks nothing and the row is dropped with the other empties.
@@ -324,8 +336,14 @@ fn api_command(cmd: Cmd) -> Option<Msg> {
                     );
                 }
             }
+            // **A request that failed is not a row that is empty.** `Se videre` is fetched from the
+            // account endpoint on every load; one timeout must not take a viewer's half-watched
+            // programmes off their front page, so a row that is still *pending* stays in the model
+            // (and is skipped by the page, which draws no heading without tiles) until the next
+            // load answers it. What was asked and came back empty — including every row of the web
+            // edition that no namesake could fill — is what goes.
             let before = shelves.len();
-            shelves.retain(|shelf| !shelf.items.is_empty());
+            card::drop_empty(&mut shelves);
             if shelves.len() < before {
                 tracing::info!(
                     "{} row(s) had nothing to show and were left out",

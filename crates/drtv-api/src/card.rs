@@ -451,6 +451,47 @@ pub fn drop_empty(shelves: &mut Vec<Shelf>) {
     shelves.retain(|s| !s.items.is_empty() || s.pending);
 }
 
+/// Whether the page already carries the profile's half-watched row.
+pub fn names_continue_watching(shelves: &[Shelf]) -> bool {
+    shelves.iter().any(|s| user_list_path(&s.id) == Some("continue-watching"))
+}
+
+/// **A viewer's half-watched programmes are theirs, not the page's.** DR composes the web edition
+/// as an experiment: on 2026-11-30 the morning composition named a `ContinueWatching` entry and the
+/// page four hours later named none — a viewer with eight unfinished programmes opened their front
+/// page and found them gone. The row is not the CMS's to schedule, it is the answer to a question
+/// about the person reading, so a signed-in viewer gets it whether or not today's edition names it,
+/// right under the band where DR's own clients put it.
+///
+/// Returns whether the row was added: a viewer with nothing half-watched is not given an empty one.
+pub fn insert_continue_watching(
+    shelves: &mut Vec<Shelf>,
+    rows: &[api::Item],
+    watches: &BTreeMap<String, Watch>,
+) -> bool {
+    if names_continue_watching(shelves) {
+        return false;
+    }
+    let items: Vec<Card> =
+        rows.iter().filter(|i| wants_tile(i)).map(|i| card(i, watches.get(&i.id))).collect();
+    if items.is_empty() {
+        return false;
+    }
+    let after = shelves.iter().position(|s| s.hero).map_or(0, |at| at + 1);
+    shelves.insert(
+        after,
+        Shelf {
+            id: "ContinueWatching".to_string(),
+            title: "Se videre".to_string(),
+            items,
+            pending: false,
+            recommendation: false,
+            hero: false,
+        },
+    );
+    true
+}
+
 /// Fill shelf items from a `/lists` reply, matching on list id.
 pub fn fill_lists(
     shelves: &mut Vec<Shelf>,
@@ -1060,6 +1101,44 @@ mod tests {
         assert_eq!(filled.items.len(), 1);
         assert_eq!(filled.title, "Nye programmer", "the row keeps the page's own heading");
         assert!(!filled.pending);
+    }
+
+    /// **A row the edition left out is not a row the viewer lost.** The web composition named
+    /// `ContinueWatching` in the morning and did not name it four hours later, and eight unfinished
+    /// programmes silently vanished from the front page. The row goes under the band when the page
+    /// forgets it — once — and a viewer with nothing half-watched is given no empty heading.
+    #[test]
+    fn the_viewers_own_row_goes_under_the_band_when_the_edition_forgot_it() {
+        let page: api::Page = serde_json::from_str(
+            r#"{"entries":[
+                 {"type":"ListEntry","title":"header : DRH6 : entry-0",
+                  "list":{"id":"hero-1",
+                          "customFields":{"PathIdSegment":"drtv-hero-monday-0600_hero-1"},
+                          "items":[{"id":"633648","type":"program","title":"8 stadier"}]}},
+                 {"type":"ListEntry","title":"Nye programmer",
+                  "list":{"id":"np","items":[{"id":"1","type":"program","title":"A"}]}}
+               ]}"#,
+        )
+        .expect("page");
+        let rows: Vec<api::Item> = serde_json::from_str(
+            r#"[{"id":"7","type":"episode","title":"Z"},
+                {"id":"8","type":"genre","title":"not a tile"}]"#,
+        )
+        .expect("rows");
+        let mut page_shelves = shelves(&page, &BTreeMap::new());
+        assert!(!names_continue_watching(&page_shelves));
+        assert!(insert_continue_watching(&mut page_shelves, &rows, &BTreeMap::new()));
+        assert_eq!(page_shelves[1].title, "Se videre", "under the band, not at the bottom");
+        assert_eq!(page_shelves[1].items.len(), 1, "only what can be a tile");
+        assert!(!page_shelves[1].pending);
+        assert!(
+            !insert_continue_watching(&mut page_shelves, &rows, &BTreeMap::new()),
+            "the row is inserted once, not once per load"
+        );
+
+        let mut empty = shelves(&page, &BTreeMap::new());
+        assert!(!insert_continue_watching(&mut empty, &[], &BTreeMap::new()));
+        assert_eq!(empty.len(), 2, "nothing half-watched, no heading");
     }
 
     #[test]

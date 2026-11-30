@@ -273,16 +273,17 @@ pub fn stage(
     transition: f32,
 ) -> HeroAction {
     let width = ui.available_width();
-    // The band at its own 16:9, uncropped: the art DR ships is 1920×1080 and a 5:1 window throws
-    // most of it away.
+    // **A band, not a billboard.** DR ships 1920×1080 and composes the stills for 16:9, but a
+    // full-bleed band at 16:9 is taller than the window it opens: at 1440×900 it pushed *Se videre*
+    // below the fold and read as the page rather than as its opening. At 2.5:1 the band is a strip
+    // the photograph survives — a third of its height goes to the centre crop, the copy still has
+    // room to stack above the cards, and the page's first row is in view under it.
     //
-    // **But a band that fills the window hides the page it opens.** At 1440×900 the 16:9 band is
-    // taller than the room under the header, so *Se videre* — the first row, and the one a viewer
-    // goes looking for — sat below the fold with nothing on screen to say the page continued. The
-    // band now takes the room it has, less a strip of the next row, which crops the art by a few
-    // percent and shows the page's own body at the bottom edge.
+    // The room under the header stays as the second guard, so a short window crops the art further
+    // rather than hiding the page's body.
+    const SHAPE: f32 = 1.0 / 2.5;
     let room = (ui.clip_rect().height() - 128.0).max(240.0);
-    let height = (width * 9.0 / 16.0).min(room);
+    let height = (width * SHAPE).min(room);
     let (rect, response) = ui.allocate_exact_size(Vec2::new(width, height), Sense::click());
     let painter = ui.painter().clone();
     let card = &items[slide];
@@ -325,12 +326,12 @@ pub fn stage(
     let ink = |alpha: u8| {
         egui::Color32::from_rgba_unmultiplied(theme::BG.r(), theme::BG.g(), theme::BG.b(), alpha)
     };
-    painter.rect_filled(rect, 0.0, ink(18));
-    let fade = Rect::from_min_max(egui::pos2(rect.left(), rect.top() + height * 0.46), rect.max);
+    painter.rect_filled(rect, 0.0, ink(24));
+    let fade = Rect::from_min_max(egui::pos2(rect.left(), rect.top() + height * 0.42), rect.max);
     widgets::gradient(ui, fade, egui::Color32::TRANSPARENT, theme::BG);
     let copy_side =
-        Rect::from_min_max(rect.min, egui::pos2(rect.left() + width * 0.66, rect.bottom()));
-    widgets::gradient_across(ui, copy_side, ink(170), ink(0));
+        Rect::from_min_max(rect.min, egui::pos2(rect.left() + width * 0.68, rect.bottom()));
+    widgets::gradient_across(ui, copy_side, ink(195), ink(0));
 
     const PAD: f32 = 34.0;
     let gap = 8.0;

@@ -115,6 +115,14 @@ DRTV/production/FL_7/Forside/NP-A`, `size: 0`), then as an editorial list with 4
 a row that works today may be one the app must rescue tomorrow, and vice versa — the two paths have
 to exist together rather than one replacing the other.
 
+**And it moves under the viewer's own feet.** At 12:33 the same page named a `ContinueWatching`
+entry, at 12:40 and 12:43 it named none (six consecutive fetches agreed), and at 12:49 it named one
+again. So `Se videre` — the profile's half-watched programmes, not an editor's shelf — is one row
+the CMS does not get to schedule: when the edition leaves it out the app asks
+`/account/profile/continue-watching/list` itself and inserts the row under the band, exactly where
+DR's own clients put it, and says so in the log. A viewer with nothing half-watched is given no
+empty heading.
+
 ## Two front pages, and one row name over two lists
 
 DR publishes the front page twice, editorially, per device. Measured on Monday 2026-11-30:
