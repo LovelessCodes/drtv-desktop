@@ -37,9 +37,31 @@ impl DrtvApp {
                         now
                     }
                 };
-                if slides > 1 && now - since >= HERO_DWELL {
+                // PROTOTYPE: with the picker on, a short dwell and a long fade make the easing easy
+                // to photograph. Without it these are the constants.
+                let lab = |name: &str, fallback: f64| {
+                    self.hero_lab
+                        .and_then(|_| std::env::var(name).ok())
+                        .and_then(|value| value.parse::<f64>().ok())
+                        .unwrap_or(fallback)
+                };
+                let dwell = lab("DRTV_HERO_LAB_DWELL", HERO_DWELL);
+                if slides > 1 && now - since >= dwell {
+                    self.hero_prev = Some(self.hero_index % slides);
                     self.hero_index = (self.hero_index + 1) % slides;
                     self.hero_since = Some(now);
+                    self.hero_switch = Some(now);
+                }
+                // How far through the crossfade the page is, 0–1. `None` means no fade has happened
+                // since the page opened, so the first slide is simply there.
+                let fade = lab("DRTV_HERO_LAB_FADE", HERO_FADE);
+                let transition = match self.hero_switch {
+                    Some(at) => ((now - at) / fade).clamp(0.0, 1.0) as f32,
+                    None => 1.0,
+                };
+                if transition >= 1.0 {
+                    self.hero_switch = None;
+                    self.hero_prev = None;
                 }
                 let since = self.hero_since.unwrap_or(now);
                 let progress = ((now - since) / HERO_DWELL).clamp(0.0, 1.0) as f32;
@@ -56,7 +78,7 @@ impl DrtvApp {
                     // page's real order, so *Nye programmer* comes first as DR intends.
                     // PROTOTYPE: `DRTV_HERO_LAB` swaps the band for the picker described in
                     // `drtv_ui::hero_lab`; with the variable unset this is the band, as shipped.
-                    let look = self.hero_lab.unwrap_or(hero_lab::Variant::Band);
+                    let look = self.hero_lab.unwrap_or(hero_lab::Variant::Stage);
                     if let Some(shelf) = shelves.iter().find(|s| s.hero && !s.items.is_empty()) {
                         match look {
                             hero_lab::Variant::Row => {
@@ -72,9 +94,23 @@ impl DrtvApp {
                                 let card = &shelf.items[slide];
                                 let (w, h) = hero_pixels();
                                 let lookup = self.images.lookup(&self.workers, w, h);
+                                let (tw, th) = wide_pixels(132.0);
+                                let thumb_lookup = self.images.lookup(&self.workers, tw, th);
                                 let art = hero_art(card);
                                 let slides = shelf.items.len();
                                 let action = match look {
+                                    hero_lab::Variant::Stage => hero_lab::stage(
+                                        ui,
+                                        &shelf.items,
+                                        slide,
+                                        self.hero_prev,
+                                        &|c: &Card| hero_art(c),
+                                        &lookup,
+                                        &thumb_lookup,
+                                        can_play(card),
+                                        progress,
+                                        transition,
+                                    ),
                                     hero_lab::Variant::Thin => hero_lab::thin(
                                         ui,
                                         card,
@@ -110,8 +146,10 @@ impl DrtvApp {
                                     widgets::HeroAction::Open => opened = Some(card.clone()),
                                     widgets::HeroAction::Play => play = Some(card.clone()),
                                     widgets::HeroAction::Slide(index) => {
+                                        self.hero_prev = Some(slide);
                                         self.hero_index = index;
                                         self.hero_since = Some(now);
+                                        self.hero_switch = Some(now);
                                     }
                                 }
                                 ui.add_space(22.0);
@@ -147,7 +185,11 @@ impl DrtvApp {
                 // The hairline under the band is a clock, so the frame has to come round without an
                 // event. Two hundred milliseconds is enough for a two-point line to move smoothly.
                 if slides > 1 {
-                    ui.ctx().request_repaint_after(std::time::Duration::from_millis(200));
+                    if transition < 1.0 {
+                        ui.ctx().request_repaint();
+                    } else {
+                        ui.ctx().request_repaint_after(std::time::Duration::from_millis(200));
+                    }
                 }
             }
         });
@@ -167,6 +209,9 @@ impl DrtvApp {
 /// How long one slide of DR's hero band holds before the page moves on. Long enough to read a
 /// two-line description and a title. DR rotates its own band on the television and gives no interval.
 const HERO_DWELL: f64 = 9.0;
+
+/// How long one slide takes to replace another: a crossfade with a small push, eased out.
+const HERO_FADE: f64 = 0.6;
 
 fn hero_slides(shelves: &[Shelf]) -> usize {
     shelves.iter().find(|s| s.hero).map(|s| s.items.len()).unwrap_or(0)

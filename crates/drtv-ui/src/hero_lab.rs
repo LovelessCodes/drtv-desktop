@@ -1,9 +1,10 @@
-//! **PROTOTYPE — the hero, five ways, so a person can pick one and it can be deleted.**
+//! **The hero, six ways.** `Stage` is what the front page draws: the band at its own 16:9, its slides
+//! laid along the bottom as cards, one slide replacing another with an eased crossfade and a small
+//! push forward.
 //!
-//! The question: DR's hero is a band that shows one title of ten, and the band is the first thing the
-//! page says. Is that the right first thing? Enabled with `DRTV_HERO_LAB=1`; the switch bar at the
-//! bottom flips between the five, by click, by `1`–`5`, or by `←`/`→`. When a variant wins, the other
-//! four and this file go.
+//! The other five are the comparison the picker was built for, kept until the choice has settled:
+//! `DRTV_HERO_LAB=1` draws a bar at the bottom that flips between them, by click, by `1`–`6`, or by
+//! `←`/`→`. Without the variable the bar is absent and `Stage` is drawn.
 
 use drtv_api::card::Card;
 use egui::{Align2, Id, IdSalt, Key, Rect, RichText, Sense, Ui, Vec2};
@@ -14,6 +15,8 @@ use crate::widgets::{self, HeroAction, Look, Lookup};
 /// The five ways to open the front page.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Variant {
+    /// The band at 16:9 with its slides laid along the bottom, switching with a crossfade.
+    Stage,
     /// DR's band, as the app draws it.
     Band,
     /// The same band with the copy dropped: art, title, buttons.
@@ -26,12 +29,13 @@ pub enum Variant {
     Off,
 }
 
-pub const ALL: [Variant; 5] =
-    [Variant::Band, Variant::Thin, Variant::Row, Variant::Card, Variant::Off];
+pub const ALL: [Variant; 6] =
+    [Variant::Stage, Variant::Band, Variant::Thin, Variant::Row, Variant::Card, Variant::Off];
 
 impl Variant {
     pub fn label(self) -> &'static str {
         match self {
+            Variant::Stage => "Bånd i 16:9 med kort",
             Variant::Band => "Bånd",
             Variant::Thin => "Smal strimmel",
             Variant::Row => "Bred række",
@@ -40,11 +44,11 @@ impl Variant {
         }
     }
 
-    /// `DRTV_HERO_LAB=1`–`5`, or anything else for the first.
+    /// `DRTV_HERO_LAB=1`–`6`, or anything else for the first.
     pub fn from_number(value: &str) -> Variant {
         match value.trim().parse::<usize>() {
             Ok(n) if (1..=ALL.len()).contains(&n) => Variant::at(n - 1),
-            _ => Variant::Band,
+            _ => Variant::Stage,
         }
     }
 
@@ -190,12 +194,13 @@ pub fn card(
 
 /// The switch bar. Bottom centre, over everything, only while the prototype is on.
 pub fn switcher(ctx: &egui::Context, variant: &mut Variant) {
-    let keys: [(Key, Option<Variant>); 7] = [
-        (Key::Num1, Some(Variant::Band)),
-        (Key::Num2, Some(Variant::Thin)),
-        (Key::Num3, Some(Variant::Row)),
-        (Key::Num4, Some(Variant::Card)),
-        (Key::Num5, Some(Variant::Off)),
+    let keys: [(Key, Option<Variant>); 8] = [
+        (Key::Num1, Some(Variant::Stage)),
+        (Key::Num2, Some(Variant::Band)),
+        (Key::Num3, Some(Variant::Thin)),
+        (Key::Num4, Some(Variant::Row)),
+        (Key::Num5, Some(Variant::Card)),
+        (Key::Num6, Some(Variant::Off)),
         (Key::ArrowRight, None),
         (Key::ArrowLeft, None),
     ];
@@ -240,11 +245,221 @@ pub fn switcher(ctx: &egui::Context, variant: &mut Variant) {
                         }
                         ui.add_space(6.0);
                         ui.label(
-                            RichText::new("1–5 eller ← →")
+                            RichText::new("1–6 eller ← →")
                                 .font(theme::regular(11.5))
                                 .color(theme::TEXT_FAINT),
                         );
                     });
                 });
         });
+}
+
+/// A hero at its own aspect ratio, with the band's slides laid along the bottom as cards: the one on
+/// the band is lit, the rest are dimmed, and a white hairline runs under whichever is showing.
+///
+/// `transition` is raw 0–1 from the app's clock and is eased here, so switching slides is a crossfade
+/// with a small push forward rather than a cut.
+#[allow(clippy::too_many_arguments)]
+pub fn stage(
+    ui: &mut Ui,
+    items: &[Card],
+    slide: usize,
+    outgoing: Option<usize>,
+    art: &dyn Fn(&Card) -> String,
+    images: &Lookup<'_>,
+    thumbs: &Lookup<'_>,
+    can_play: bool,
+    dwell: f32,
+    transition: f32,
+) -> HeroAction {
+    let width = ui.available_width();
+    // The band at its own 16:9, uncropped: the art DR ships is 1920×1080 and a 5:1 window throws
+    // most of it away.
+    let height = width * 9.0 / 16.0;
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, height), Sense::click());
+    let painter = ui.painter().clone();
+    let card = &items[slide];
+    let eased = ease_out_cubic(transition.clamp(0.0, 1.0));
+
+    // The incoming slide is laid down whole, then the outgoing one is drawn over it and faded out —
+    // rather than crossfading two half-transparent frames, which would grey the art in between.
+    let incoming = art(card);
+    match images(&incoming) {
+        Some(texture) => {
+            // A two-percent push that settles: enough to read as movement, not enough to notice.
+            let full = widgets::cover_uv(texture.size_vec2(), rect.size());
+            let zoom = 0.02 * (1.0 - eased);
+            let uv = Rect::from_min_max(
+                full.min + full.size() * (zoom * 0.5),
+                full.max - full.size() * (zoom * 0.5),
+            );
+            painter.image(texture.id(), rect, uv, egui::Color32::WHITE);
+        }
+        None => {
+            painter.rect_filled(rect, 0.0, theme::SURFACE);
+        }
+    }
+    if let Some(index) = outgoing.filter(|index| eased < 1.0 && *index < items.len()) {
+        let previous = art(&items[index]);
+        if let Some(texture) = images(&previous) {
+            let uv = widgets::cover_uv(texture.size_vec2(), rect.size());
+            let tint =
+                egui::Color32::from_rgba_unmultiplied(255, 255, 255, (255.0 * (1.0 - eased)) as u8);
+            painter.image(texture.id(), rect, uv, tint);
+        }
+    }
+
+    // Legibility for the copy and the cards: the lower half of a film still is usually busy.
+    let fade = Rect::from_min_max(egui::pos2(rect.left(), rect.top() + height * 0.42), rect.max);
+    widgets::gradient(ui, fade, egui::Color32::TRANSPARENT, theme::BG);
+    widgets::gradient(ui, fade, egui::Color32::TRANSPARENT, theme::BG);
+
+    const PAD: f32 = 34.0;
+    let gap = 8.0;
+    let thumb_width = ((width - PAD * 2.0 - gap * (items.len() as f32 - 1.0)) / items.len() as f32)
+        .clamp(56.0, 132.0);
+    let thumb_height = thumb_width * 9.0 / 16.0;
+    let strip_bottom = rect.bottom() - 24.0;
+    let strip_top = strip_bottom - thumb_height;
+
+    // Copy sits above the cards, measured up from them, so a one-line title and a two-line one end on
+    // the same line and the band does not jump as it turns.
+    let text_left = rect.left() + PAD;
+    let text_width = (width * 0.58).clamp(320.0, 860.0);
+    let alpha = |color: egui::Color32| {
+        egui::Color32::from_rgba_unmultiplied(
+            color.r(),
+            color.g(),
+            color.b(),
+            (color.a() as f32 * eased) as u8,
+        )
+    };
+    let lift = (1.0 - eased) * 12.0;
+
+    let buttons_top = strip_top - 26.0 - 40.0;
+    let kicker = card.kicker();
+    let title_font = theme::semibold(38.0);
+    let title = painter.layout(card.title.clone(), title_font, theme::TEXT, text_width);
+    let description = (!card.description.is_empty()).then(|| {
+        painter.layout(card.description.clone(), theme::regular(14.0), theme::TEXT_DIM, text_width)
+    });
+
+    let mut y = buttons_top - 18.0;
+    if let Some(galley) = &description {
+        let line = galley.rows.first().map(|row| row.rect().height()).unwrap_or(19.0);
+        let show = (line * 2.0).min(galley.size().y);
+        painter
+            .with_clip_rect(Rect::from_min_size(
+                egui::pos2(rect.left(), y - show),
+                Vec2::new(text_width + PAD, show + 2.0),
+            ))
+            .galley(egui::pos2(text_left, y - show + lift), galley.clone(), alpha(theme::TEXT_DIM));
+        y -= show + 12.0;
+    }
+    let title_height = title.size().y;
+    painter.galley(egui::pos2(text_left, y - title_height + lift), title, alpha(theme::TEXT));
+    y -= title_height;
+    if !kicker.is_empty() {
+        let galley = painter.layout_no_wrap(kicker, theme::regular(12.5), theme::TEXT_DIM);
+        painter.galley(
+            egui::pos2(text_left, y - galley.size().y - 10.0 + lift),
+            galley,
+            alpha(theme::TEXT_DIM),
+        );
+    }
+
+    let mut action = HeroAction::None;
+    let buttons = Rect::from_min_size(
+        egui::pos2(rect.left() + PAD, buttons_top),
+        Vec2::new(width - PAD * 2.0, 40.0),
+    );
+    ui.scope_builder(
+        egui::UiBuilder::new()
+            .max_rect(buttons)
+            .layout(egui::Layout::left_to_right(egui::Align::Center)),
+        |ui| {
+            ui.spacing_mut().item_spacing.x = 10.0;
+            if can_play && widgets::primary_button(ui, "Afspil", Some(crate::Icon::Play)).clicked()
+            {
+                action = HeroAction::Play;
+            }
+            if widgets::ghost_button(ui, "Se mere", None).clicked() {
+                action = HeroAction::Open;
+            }
+        },
+    );
+
+    // The cards. Left-aligned with the copy, so the band has one vertical edge.
+    let mut hovered: Option<usize> = None;
+    for (index, item) in items.iter().enumerate() {
+        let left = text_left + index as f32 * (thumb_width + gap);
+        let rect =
+            Rect::from_min_size(egui::pos2(left, strip_top), Vec2::new(thumb_width, thumb_height));
+        let url = art(item);
+        let active = index == slide;
+        // The card being replaced fades out with the band; the rest are simply dim.
+        let weight = if active {
+            eased
+        } else if Some(index) == outgoing {
+            1.0 - eased
+        } else {
+            0.45
+        };
+        match thumbs(&url) {
+            Some(texture) => {
+                let uv = widgets::cover_uv(texture.size_vec2(), rect.size());
+                let tint =
+                    egui::Color32::from_rgba_unmultiplied(255, 255, 255, (255.0 * weight) as u8);
+                painter.image(texture.id(), rect, uv, tint);
+            }
+            None => {
+                painter.rect_filled(rect, theme::RADIUS_SM, theme::SURFACE);
+            }
+        }
+        if active {
+            painter.rect_stroke(
+                rect,
+                theme::RADIUS_SM,
+                egui::Stroke::new(1.5, egui::Color32::WHITE),
+                egui::StrokeKind::Inside,
+            );
+            if dwell > 0.0 {
+                let under = Rect::from_min_size(
+                    egui::pos2(rect.left(), rect.bottom() + 4.0),
+                    Vec2::new(thumb_width * dwell.clamp(0.0, 1.0), 2.0),
+                );
+                painter.rect_filled(under, 0.0, egui::Color32::WHITE);
+            }
+        }
+        let hit = ui.interact(
+            rect.expand2(Vec2::new(gap * 0.5, 6.0)),
+            ui.scope_id().with(("hero-lab-thumb", index)),
+            Sense::click(),
+        );
+        if hit.hovered() {
+            hovered = Some(index);
+            painter.rect_stroke(
+                rect,
+                theme::RADIUS_SM,
+                egui::Stroke::new(1.0, theme::TEXT_FAINT),
+                egui::StrokeKind::Inside,
+            );
+        }
+        if hit.clicked() {
+            action = HeroAction::Slide(index);
+        }
+    }
+    if hovered.is_some() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+
+    if matches!(action, HeroAction::None) && response.clicked() {
+        action = HeroAction::Open;
+    }
+    ui.advance_cursor_after_rect(rect);
+    action
+}
+
+fn ease_out_cubic(t: f32) -> f32 {
+    1.0 - (1.0 - t).powi(3)
 }

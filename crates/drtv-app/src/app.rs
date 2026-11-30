@@ -117,8 +117,11 @@ pub struct DrtvApp {
     /// frame of a front page, so the clock starts when the band does rather than at launch.
     pub(crate) hero_index: usize,
     pub(crate) hero_since: Option<f64>,
-    /// PROTOTYPE: which hero to draw, when `DRTV_HERO_LAB` asks for the picker at all.
+    /// PROTOTYPE: which hero to draw. `None` means the picker is off and the chosen design is drawn.
     pub(crate) hero_lab: Option<drtv_ui::hero_lab::Variant>,
+    /// The slide being faded out, and when the fade began.
+    pub(crate) hero_prev: Option<usize>,
+    pub(crate) hero_switch: Option<f64>,
     pub(crate) playback: Option<Playback>,
     pub(crate) player: Option<drtv_player::VideoPlayer>,
     pub(crate) gl: Option<Arc<glow::Context>>,
@@ -180,6 +183,8 @@ impl DrtvApp {
             hero_since: None,
             // `DRTV_HERO_LAB=1` opens on the first variant; `=3` opens on the third, which is how
             // the five get photographed without anyone there to press a key.
+            hero_prev: None,
+            hero_switch: None,
             hero_lab: std::env::var("DRTV_HERO_LAB")
                 .ok()
                 .map(|value| drtv_ui::hero_lab::Variant::from_number(&value)),
