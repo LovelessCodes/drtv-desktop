@@ -1,10 +1,10 @@
 //! The front page: DR's own shelves, in DR's own order, six posters across.
 
-use drtv_api::card::Card;
+use drtv_api::card::{Card, Kind, Shelf};
 use egui::{RichText, Ui};
 
 use crate::app::{DrtvApp, Load, Route};
-use crate::screens::{poster_pixels, tile_width};
+use crate::screens::{hero_pixels, poster_pixels, tile_width};
 use drtv_ui::{theme, widgets};
 
 impl DrtvApp {
@@ -23,33 +23,93 @@ impl DrtvApp {
             Load::Ready(shelves) => {
                 let tile = tile_width(ui.available_width());
                 let mut opened: Option<Card> = None;
-                egui::ScrollArea::vertical().id_salt("home").auto_shrink([false, false]).show(
-                    ui,
-                    |ui| {
-                        // Built inside the scroll area so the borrow of the cache ends with the
-                        // frame's painting, before the click below is allowed to change the route.
-                        let (w, h) = poster_pixels(tile);
+                let mut play: Option<Card> = None;
+
+                // **The hero's clock lives here**, not in the widget: the band cannot know that the
+                // viewer left the page, and a rotation that kept going behind another screen would
+                // greet them on return with a different slide than the one they left.
+                let now = ui.input(|i| i.time);
+                let slides = hero_slides(shelves);
+                let since = match self.hero_since {
+                    Some(since) => since,
+                    None => {
+                        self.hero_since = Some(now);
+                        now
+                    }
+                };
+                if slides > 1 && now - since >= HERO_DWELL {
+                    self.hero_index = (self.hero_index + 1) % slides;
+                    self.hero_since = Some(now);
+                }
+                let since = self.hero_since.unwrap_or(now);
+                let progress = ((now - since) / HERO_DWELL).clamp(0.0, 1.0) as f32;
+
+                let mut page =
+                    egui::ScrollArea::vertical().id_salt("home").auto_shrink([false, false]);
+                // `DRTV_SCROLL` positions the page once, for a capture that has no way to scroll.
+                if let Some(offset) = self.home_scroll.take() {
+                    page = page.vertical_scroll_offset(offset);
+                }
+                page.show(ui, |ui| {
+                    ui.add_space(4.0);
+                    // DR's first entry is its hero band, not a shelf; the rows below it are the
+                    // page's real order, so *Nye programmer* comes first as DR intends.
+                    if let Some(shelf) = shelves.iter().find(|s| s.hero && !s.items.is_empty()) {
+                        let slide = self.hero_index % shelf.items.len();
+                        let card = &shelf.items[slide];
+                        let (w, h) = hero_pixels();
                         let lookup = self.images.lookup(&self.workers, w, h);
-                        ui.add_space(4.0);
-                        for shelf in shelves {
-                            if shelf.title.is_empty() && shelf.items.is_empty() {
-                                continue;
+                        let art = hero_art(card);
+                        match widgets::hero(
+                            ui,
+                            card,
+                            &art,
+                            &lookup,
+                            slide,
+                            shelf.items.len(),
+                            can_play(card),
+                            progress,
+                        ) {
+                            widgets::HeroAction::None => {}
+                            widgets::HeroAction::Open => opened = Some(card.clone()),
+                            widgets::HeroAction::Play => play = Some(card.clone()),
+                            widgets::HeroAction::Slide(index) => {
+                                self.hero_index = index;
+                                self.hero_since = Some(now);
                             }
-                            widgets::shelf(ui, shelf, &lookup, tile, &mut |card| {
-                                opened = Some(card.clone());
-                            });
                         }
-                        ui.add_space(24.0);
-                        ui.label(
-                            RichText::new("Uofficiel klient. Data og video leveres af DR.")
-                                .font(theme::regular(11.5))
-                                .color(theme::TEXT_FAINT),
-                        );
-                        ui.add_space(12.0);
-                    },
-                );
+                        ui.add_space(22.0);
+                    }
+                    // Built inside the scroll area so the borrow of the cache ends with the
+                    // frame's painting, before the click below is allowed to change the route.
+                    let (w, h) = poster_pixels(tile);
+                    let lookup = self.images.lookup(&self.workers, w, h);
+                    for shelf in shelves.iter().filter(|shelf| !shelf.hero) {
+                        if shelf.title.is_empty() && shelf.items.is_empty() {
+                            continue;
+                        }
+                        widgets::shelf(ui, shelf, &lookup, tile, &mut |card| {
+                            opened = Some(card.clone());
+                        });
+                    }
+                    ui.add_space(24.0);
+                    ui.label(
+                        RichText::new("Uofficiel klient. Data og video leveres af DR.")
+                            .font(theme::regular(11.5))
+                            .color(theme::TEXT_FAINT),
+                    );
+                    ui.add_space(12.0);
+                });
+                if let Some(card) = play {
+                    self.play(card);
+                }
                 if let Some(card) = opened {
                     self.open_card(card);
+                }
+                // The hairline under the band is a clock, so the frame has to come round without an
+                // event. Two hundred milliseconds is enough for a two-point line to move smoothly.
+                if slides > 1 {
+                    ui.ctx().request_repaint_after(std::time::Duration::from_millis(200));
                 }
             }
         });
@@ -60,4 +120,25 @@ impl DrtvApp {
     pub(crate) fn open_card(&mut self, card: Card) {
         self.navigate(Route::Detail(card.id));
     }
+}
+
+/// How long one slide of DR's hero band holds before the page moves on. Long enough to read a
+/// two-line description and a title. DR rotates its own band on the television and gives no interval.
+const HERO_DWELL: f64 = 9.0;
+
+fn hero_slides(shelves: &[Shelf]) -> usize {
+    shelves.iter().find(|s| s.hero).map(|s| s.items.len()).unwrap_or(0)
+}
+
+/// The band is drawn wider than 16:9 and its art is 16:9, so this asks for one image at the size the
+/// widest window needs and lets `cover_uv` crop it; a title with only a poster is cropped from that.
+fn hero_art(card: &Card) -> String {
+    let source = if card.still.is_empty() { &card.poster } else { &card.still };
+    drtv_api::card::sized(source, 1600, 900)
+}
+
+/// Whether a slide can start from the band. A season has no file of its own — its episodes do — so the
+/// band offers those the page, which is the same rule the detail page follows for a show.
+fn can_play(card: &Card) -> bool {
+    matches!(card.kind(), Kind::Episode | Kind::Movie)
 }

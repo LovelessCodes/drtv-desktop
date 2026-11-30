@@ -6,8 +6,8 @@
 
 use drtv_api::card::Card;
 use egui::{
-    Align2, Color32, CornerRadius, CursorIcon, Pos2, Rect, Response, RichText, Sense, Stroke, Ui,
-    Vec2, pos2, vec2,
+    Align, Align2, Color32, CornerRadius, CursorIcon, Layout, Pos2, Rect, Response, RichText,
+    Sense, Stroke, Ui, UiBuilder, Vec2, pos2, vec2,
 };
 
 use crate::icons::{self, Icon};
@@ -166,10 +166,15 @@ fn caption(ui: &Ui, rect: Rect, art: Rect, card: &Card) {
     }
 }
 
-/// `text`, cut back until it fits `width` with an ellipsis in place of what was dropped. Measured by
-/// laying the candidate out, because a font's advance widths are the only honest answer to "does
-/// this fit" and the corpus is Danish, not ASCII.
+/// `text`, or a copy cut back until it fits `width` with an ellipsis in place of what was dropped.
+///
+/// Measured by laying the candidate out, because a font's advance widths are the only honest answer to
+/// "does this fit" and the corpus is Danish, not ASCII. Text that already fits comes back untouched —
+/// the first caller checked that itself, and a helper that shortens a title which fits is a trap.
 fn truncate(painter: &egui::Painter, text: &str, font: &egui::FontId, width: f32) -> String {
+    if painter.layout_no_wrap(text.to_owned(), font.clone(), TEXT).size().x <= width {
+        return text.to_owned();
+    }
     let mut chars: Vec<char> = text.chars().collect();
     while !chars.is_empty() {
         chars.pop();
@@ -410,6 +415,146 @@ fn chevron(ui: &mut Ui, id: egui::Id, centre: Pos2, icon: Icon) -> bool {
     let alpha = if response.hovered() { 1.0 } else { 0.82 };
     icons::paint(ui.painter(), mark, icon, TEXT.gamma_multiply(alpha));
     response.clicked()
+}
+
+/// What a click on the hero band asked for.
+pub enum HeroAction {
+    None,
+    /// Open the slide's page.
+    Open,
+    /// Start the slide where it stands.
+    Play,
+    /// A dot was clicked: show this slide.
+    Slide(usize),
+}
+
+/// **DR's hero band**, which is the page's first entry and not a shelf at all.
+///
+/// `progress` is how far this slide has got through its turn, 0–1, and draws the hairline along the
+/// bottom. The app owns that clock: a band that advanced itself could not be paused by scrolling the
+/// page or by the window losing focus.
+#[allow(clippy::too_many_arguments)]
+pub fn hero(
+    ui: &mut Ui,
+    card: &Card,
+    art: &str,
+    images: &Lookup<'_>,
+    slide: usize,
+    slides: usize,
+    can_play: bool,
+    progress: f32,
+) -> HeroAction {
+    let width = ui.available_width();
+    // 3.3:1 at a 1440-point window. Tall enough for a 30-point title and two lines of copy, short
+    // enough that the first shelf is on screen with it — which is the whole point of not letting the
+    // hero eat the page.
+    let height = (width * 0.30).clamp(230.0, 420.0);
+    let (rect, response) = ui.allocate_exact_size(vec2(width, height), Sense::click());
+    let painter = ui.painter().clone();
+
+    match images(art) {
+        Some(texture) => {
+            let uv = cover_uv(texture.size_vec2(), rect.size());
+            painter.image(texture.id(), rect, uv, Color32::WHITE);
+        }
+        None => {
+            painter.rect_filled(rect, 0.0, SURFACE);
+        }
+    }
+    // The double pass the detail page's hero uses: one linear gradient leaves the copy on a bright
+    // scene at about 40% black, and white text needs more than that.
+    let fade = Rect::from_min_max(pos2(rect.left(), rect.top() + height * 0.20), rect.max);
+    gradient(ui, fade, Color32::TRANSPARENT, BG);
+    gradient(ui, fade, Color32::TRANSPARENT, BG);
+
+    // Copy is measured upwards from a fixed button row, so a one-line title and a two-line one both
+    // sit on the same baseline and the band does not jump as it rotates.
+    const PAD: f32 = 34.0;
+    let text_width = (width * 0.52).clamp(320.0, 660.0);
+    let buttons_top = rect.bottom() - PAD - 42.0;
+
+    let kicker = card.kicker();
+    let kicker = (!kicker.is_empty())
+        .then(|| painter.layout_no_wrap(kicker, theme::regular(12.5), TEXT_DIM));
+    let title_font = theme::semibold(30.0);
+    let title = painter.layout_no_wrap(
+        truncate(&painter, &card.title, &title_font, text_width),
+        title_font,
+        TEXT,
+    );
+    let description = (!card.description.is_empty()).then(|| {
+        painter.layout(card.description.clone(), theme::regular(13.5), TEXT_DIM, text_width)
+    });
+
+    let mut y = buttons_top - 16.0;
+    if let Some(galley) = &description {
+        let line = galley.rows.first().map(|row| row.rect().height()).unwrap_or(18.0);
+        let show = (line * 2.0).min(galley.size().y);
+        painter
+            .with_clip_rect(Rect::from_min_size(
+                pos2(rect.left(), y - show),
+                vec2(width, show + 2.0),
+            ))
+            .galley(pos2(rect.left() + PAD, y - show), galley.clone(), TEXT_DIM);
+        y -= show + 10.0;
+    }
+    let title_height = title.size().y;
+    painter.galley(pos2(rect.left() + PAD, y - title_height), title, TEXT);
+    y -= title_height;
+    if let Some(galley) = kicker {
+        painter.galley(pos2(rect.left() + PAD, y - galley.size().y - 8.0), galley, TEXT_DIM);
+    }
+
+    let mut action = HeroAction::None;
+    let buttons =
+        Rect::from_min_size(pos2(rect.left() + PAD, buttons_top), vec2(width - PAD * 2.0, 42.0));
+    ui.scope_builder(
+        UiBuilder::new().max_rect(buttons).layout(Layout::left_to_right(Align::Center)),
+        |ui| {
+            ui.spacing_mut().item_spacing.x = 10.0;
+            if can_play && primary_button(ui, "Afspil", Some(Icon::Play)).clicked() {
+                action = HeroAction::Play;
+            }
+            if ghost_button(ui, "Se mere", None).clicked() {
+                action = HeroAction::Open;
+            }
+        },
+    );
+
+    // Dots on the right of the same row, one per slide, big enough to hit.
+    if slides > 1 {
+        let step = 16.0;
+        let start = rect.right() - PAD - slides as f32 * step + step * 0.5;
+        for i in 0..slides {
+            let centre = pos2(start + i as f32 * step, buttons_top + 21.0);
+            let dot = if i == slide { TEXT } else { TEXT_FAINT };
+            painter.circle_filled(centre, 3.2, dot);
+            let hit = Rect::from_center_size(centre, vec2(step, 24.0));
+            if ui.interact(hit, ui.scope_id().with(("hero-dot", i)), Sense::click()).clicked() {
+                action = HeroAction::Slide(i);
+            }
+        }
+    }
+
+    // How long this slide has left. Faint, because the red in this app belongs to the play action.
+    let progress = progress.clamp(0.0, 1.0);
+    if progress > 0.0 {
+        painter.rect_filled(
+            Rect::from_min_size(
+                pos2(rect.left(), rect.bottom() - 2.0),
+                vec2(width * progress, 2.0),
+            ),
+            0.0,
+            TEXT_FAINT,
+        );
+    }
+
+    // The band itself is clickable, so a click anywhere that is not a button opens the slide.
+    if matches!(action, HeroAction::None) && response.clicked() {
+        action = HeroAction::Open;
+    }
+    response.on_hover_cursor(CursorIcon::PointingHand);
+    action
 }
 
 /// A selectable chip: the season bar, the search filters.

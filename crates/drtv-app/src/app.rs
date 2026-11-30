@@ -113,6 +113,10 @@ pub struct DrtvApp {
     pub(crate) season_years: BTreeMap<String, String>,
     pub(crate) search: SearchState,
     pub(crate) account: AccountState,
+    /// Which slide of DR's hero band is on screen, and when its turn began. `None` until the first
+    /// frame of a front page, so the clock starts when the band does rather than at launch.
+    pub(crate) hero_index: usize,
+    pub(crate) hero_since: Option<f64>,
     pub(crate) playback: Option<Playback>,
     pub(crate) player: Option<drtv_player::VideoPlayer>,
     pub(crate) gl: Option<Arc<glow::Context>>,
@@ -127,6 +131,10 @@ pub struct DrtvApp {
     /// Set by `DRTV_START=play:<id>`: open the title and start it as soon as its detail loads. A
     /// smoke test needs a way past the mouse; nothing else sets this.
     pub(crate) autoplay: bool,
+    /// Set by `DRTV_SCROLL=<points>`: how far down the front page to start. macOS sends wheel events
+    /// to the key window only, so a capture made without stealing focus cannot scroll for itself.
+    /// Applied on the first frame of the page and then dropped.
+    pub(crate) home_scroll: Option<f32>,
     pub(crate) timeout: Duration,
     /// How far the viewer got, per title, on this machine. Written while playing and read when a
     /// title opens, so the player resumes even for a viewer who never signed in.
@@ -166,6 +174,8 @@ impl DrtvApp {
                 profiles: None,
                 busy: false,
             },
+            hero_index: 0,
+            hero_since: None,
             playback: None,
             player: None,
             gl: cc.gl.clone(),
@@ -175,6 +185,7 @@ impl DrtvApp {
             fullscreen: false,
             pending_fullscreen: None,
             autoplay: false,
+            home_scroll: std::env::var("DRTV_SCROLL").ok().and_then(|v| v.parse().ok()),
             timeout: Duration::from_secs(4),
             progress: crate::progress::Progress::load(&crate::config::progress_path()),
         };

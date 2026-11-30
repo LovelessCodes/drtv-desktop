@@ -22,6 +22,12 @@ pub fn poster_pixels(tile: f32) -> (u32, u32) {
     ((tile * 2.0) as u32, (tile * 3.0) as u32)
 }
 
+/// The hero band's art. One image, drawn across the page and cropped, so it is asked for once at a
+/// size that is sharp on a wide window rather than at the band's own odd aspect.
+pub fn hero_pixels() -> (u32, u32) {
+    (1600, 900)
+}
+
 /// The same, for a 16:9 still: an episode row or a season tile.
 pub fn wide_pixels(width: f32) -> (u32, u32) {
     ((width * 2.0) as u32, (width * 2.0 / 16.0 * 9.0) as u32)

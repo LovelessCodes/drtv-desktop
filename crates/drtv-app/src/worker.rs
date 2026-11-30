@@ -341,6 +341,7 @@ fn api_command(cmd: Cmd) -> Option<Msg> {
                     || group.title.chars().all(|c| !c.is_alphabetic() || c.is_lowercase());
                 let title = if keyish { fallback.to_string() } else { group.title.clone() };
                 shelves.push(card::Shelf {
+                    hero: false,
                     id: format!("search-{title}"),
                     title,
                     items: group.items.iter().map(|i| card::card(i, watches.get(&i.id))).collect(),

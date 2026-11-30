@@ -168,7 +168,12 @@ DRTV_START=detail:623436 cargo run -p drtv-desktop   # a title, by DR item id
 DRTV_START=play:622108   cargo run -p drtv-desktop   # straight into the player
 DRTV_START=search:borgen cargo run -p drtv-desktop
 DRTV_START=account       cargo run -p drtv-desktop
+DRTV_SCROLL=850          cargo run -p drtv-desktop   # start the front page that far down
 ```
+
+`DRTV_SCROLL` exists for one reason: macOS delivers wheel events to the key window only, so a capture
+made without bringing the app forward cannot scroll for itself. The offset applies to the first frame
+of the front page and is then forgotten, so it never fights the viewer's own scrolling.
 
 `cargo run -p drtv-api --example probe` prints the front page the way the app would draw it, which
 is the quickest way to tell a wire-format change from a UI bug.

@@ -300,6 +300,9 @@ pub struct Shelf {
     /// The row is DR's own, computed for this viewer rather than filled by an editor, and must be
     /// asked for at `/recommendations/{id}` — `/lists` answers such an id with nothing at all.
     pub recommendation: bool,
+    /// **This entry is the page's hero, not one of its rows.** Drawn as a band at the top, one
+    /// title at a time; see [`is_hero`].
+    pub hero: bool,
 }
 
 /// The whole front page, in DR's own order.
@@ -333,7 +336,8 @@ pub fn shelves(page: &api::Page, watches: &BTreeMap<String, Watch>) -> Vec<Shelf
             continue;
         }
         let recommendation = is_recommendation(entry);
-        shelves.push(Shelf { id, title, items, pending, recommendation });
+        let hero = is_hero(entry);
+        shelves.push(Shelf { id, title, items, pending, recommendation, hero });
     }
     shelves
 }
@@ -346,6 +350,27 @@ pub fn shelves(page: &api::Page, watches: &BTreeMap<String, Watch>) -> Vec<Shelf
 /// second on the web page — and `/lists` returns neither, so the row was dropped as empty.
 fn is_recommendation(entry: &api::Entry) -> bool {
     entry.kind == "RecommendationEntry" || entry.list.as_ref().is_some_and(api::List::personal)
+}
+
+/// Whether a front-page entry is DR's **hero**, which its own client draws as a band and never as a
+/// row of posters.
+///
+/// DR titles the entry with nothing and names its list's role itself: `customFields.PathIdSegment`
+/// reads `drtv-hero-monday-0600_148046`. Drawing that entry as a shelf invented a row DR does not
+/// have — twelve posters where DR has one title at a time — and it buried *Nye programmer*, which is
+/// the page's first real shelf.
+///
+/// The second entry carries a `PathIdSegment` too (`top-text-links--jul-_2__628181`) and is not a
+/// hero: every one of its items is a `link`, which [`wants_tile`] drops, so it is a strip of buttons
+/// rather than a band. It is left to fall away as an empty row.
+fn is_hero(entry: &api::Entry) -> bool {
+    entry.title.trim().is_empty()
+        && entry.list.as_ref().is_some_and(|list| {
+            list.custom_fields
+                .get("PathIdSegment")
+                .and_then(|value| value.as_str())
+                .is_some_and(|segment| segment.to_ascii_lowercase().contains("hero"))
+        })
 }
 
 /// Whether an item belongs on a poster shelf. DR mixes editorial entries into a list — `link` rows
@@ -867,6 +892,39 @@ mod tests {
         fill_lists(&mut shelves, &first, &BTreeMap::new());
         let titles: Vec<&str> = shelves.iter().map(|s| s.title.as_str()).collect();
         assert_eq!(titles, vec!["A", "B"], "B was not asked, so B is not empty");
+    }
+
+    /// DR's first entry is the band at the top of its page, not a row of posters. Read as a row it
+    /// invented a shelf DR does not have and pushed *Nye programmer* down by one.
+    #[test]
+    fn the_untitled_hero_is_the_one_entry_that_is_not_a_shelf() {
+        let page: api::Page = serde_json::from_str(
+            r#"{"entries":[
+                 {"type":"ListEntry","title":"",
+                  "list":{"id":"148046","size":2,"customFields":
+                          {"PathIdSegment":"drtv-hero-monday-0600_148046"},
+                          "items":[{"id":"623436","type":"season","title":"SoMe-krigerne"},
+                                   {"id":"627912","type":"season","title":"Med på legen"}]}},
+                 {"type":"ListEntry","title":"",
+                  "list":{"id":"628181","size":1,"customFields":
+                          {"PathIdSegment":"top-text-links--jul-_2__628181"},
+                          "items":[{"id":"463050","type":"link","title":"TVA Live"}]}},
+                 {"type":"ListEntry","title":"Fortsæt","list":{"id":"559086"}}
+               ]}"#,
+        )
+        .expect("page");
+        let shelves = shelves(&page, &BTreeMap::new());
+        let hero = shelves.first().expect("the hero entry survives");
+        assert!(hero.hero, "a titleless entry whose segment says hero is the hero");
+        assert_eq!(hero.items.len(), 2, "and it keeps the titles it will rotate through");
+        assert_eq!(
+            shelves.iter().filter(|s| s.hero).count(),
+            1,
+            "the strip of category links is untitled by the same segment field and is not a hero"
+        );
+        assert!(!shelves.iter().any(|s| s.id == "628181"), "a row of links is a button strip");
+        assert_eq!(shelves[1].title, "Fortsæt", "Nye programmer is now the first shelf");
+        assert!(!shelves[1].hero);
     }
 
     #[test]
