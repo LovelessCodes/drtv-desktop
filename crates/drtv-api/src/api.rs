@@ -176,6 +176,10 @@ pub struct Entry {
     pub list: Option<List>,
     #[serde(default)]
     pub item: Option<Item>,
+    /// The entry's own `customFields`, which is where the site's edition marks the hero:
+    /// `autoCycle` is the seconds the band holds each slide, and no shelf carries one.
+    #[serde(rename = "customFields", default)]
+    pub custom_fields: std::collections::BTreeMap<String, serde_json::Value>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]

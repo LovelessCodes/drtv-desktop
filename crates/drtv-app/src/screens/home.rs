@@ -96,6 +96,11 @@ impl DrtvApp {
                                 let lookup = self.images.lookup(&self.workers, w, h);
                                 let (tw, th) = wide_pixels(132.0);
                                 let thumb_lookup = self.images.lookup(&self.workers, tw, th);
+                                // The slide after this one is asked for now, at the band's own size:
+                                // nine seconds is plenty of time to arrive, and a band that came
+                                // up as a placeholder would undo the point of the fade.
+                                let next = (slide + 1) % shelf.items.len();
+                                let _ = lookup(&hero_art(&shelf.items[next]));
                                 let art = hero_art(card);
                                 let slides = shelf.items.len();
                                 let action = match look {
@@ -231,7 +236,8 @@ fn hero_slides(shelves: &[Shelf]) -> usize {
 /// from the native file keeps the grain of a film still instead of smearing it.
 fn hero_art(card: &Card) -> String {
     let source = if card.still.is_empty() { &card.poster } else { &card.still };
-    drtv_api::card::sized(source, 1920, 1080)
+    let (w, h) = drtv_api::card::cover_pixels(source, 1920);
+    drtv_api::card::sized(source, w, h)
 }
 
 /// Whether a slide can start from the band. A season has no file of its own — its episodes do — so the

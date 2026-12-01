@@ -57,7 +57,7 @@ impl DrtvApp {
                     .id_salt(("detail", id))
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
-                        hero(ui, detail, &self.images, &mut action);
+                        hero(ui, detail, &self.images, &self.workers, &mut action);
                         egui::Frame::NONE.inner_margin(egui::Margin::symmetric(28, 8)).show(
                             ui,
                             |ui| {
@@ -222,6 +222,7 @@ fn hero(
     ui: &mut Ui,
     detail: &Detail,
     images: &crate::images::ImageCache,
+    workers: &crate::worker::Workers,
     action: &mut Option<Action>,
 ) {
     let width = ui.available_width();
@@ -233,8 +234,17 @@ fn hero(
     let (rect, _) = ui.allocate_exact_size(vec2(width, ART + TAIL), Sense::hover());
     let art = Rect::from_min_size(rect.min, vec2(width, ART));
 
-    // Artwork, cover-cropped. A title with no landscape art falls back to its poster, cropped.
-    let texture = images.get(&detail.card.still).or_else(|| images.get(&detail.card.poster));
+    // Artwork, cover-cropped, at the pixels this band draws. It is **asked for here** rather than
+    // read from whatever a shelf on another screen left in the cache: a texture is keyed by its
+    // address *and* its size, and a detail page's backdrop is neither a poster nor a card.
+    //
+    // The size is the picture's own aspect at the band's width, never the band's aspect: DR pads
+    // what it is asked for to the box, so a 3.6:1 request came back as a 16:9 still with dark bars
+    // down both sides — a backdrop that stopped two thirds of the way across the window.
+    let source =
+        if detail.card.still.is_empty() { &detail.card.poster } else { &detail.card.still };
+    let (w, h) = drtv_api::card::cover_pixels(source, (width * 2.0) as u32);
+    let texture = images.lookup(workers, w, h)(source);
     if let Some(texture) = texture {
         let uv = widgets::cover_uv(texture.size_vec2(), art.size());
         ui.painter().image(texture.id(), art, uv, egui::Color32::WHITE);

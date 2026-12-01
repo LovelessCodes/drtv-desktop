@@ -499,9 +499,9 @@ impl DrtvApp {
                         self.toast(why);
                     }
                 },
-                Msg::Image { url, result } => match result {
-                    Ok(image) => self.images.insert(ctx, &url, image),
-                    Err(_) => self.images.failed(&url),
+                Msg::Image { url, width, height, result } => match result {
+                    Ok(image) => self.images.insert(ctx, &url, width, height, image),
+                    Err(_) => self.images.failed(&url, width, height),
                 },
                 Msg::SignIn { result, .. } => {
                     self.account.busy = false;

@@ -355,25 +355,36 @@ fn is_recommendation(entry: &api::Entry) -> bool {
 /// Whether a front-page entry is DR's **hero**, which its own client draws as a band and never as a
 /// row of posters.
 ///
-/// The role is stated once, by the list: `customFields.PathIdSegment` reads
-/// `drtv-hero-monday-0600_148046` — the scheduled hero slot, the same string on both editions of the
-/// page even though each edition keeps its own copy of the list. Drawing that entry as a shelf
-/// invented a row DR does not have — twelve posters where DR has one title at a time — and it buried
-/// *Nye programmer*, which is the page's first real shelf.
+/// Drawing that entry as a shelf invents a row DR does not have — twelve posters where DR has one
+/// title at a time — and pushes *Nye programmer*, the page's first real shelf, below it. The site
+/// even ships the slot's CMS name as its title (`header : DRH6 : entry-0`), which is a heading no
+/// viewer should ever read.
 ///
-/// The title takes no part in the test. The television edition sends none; the site calls the entry
-/// `header : DRH6 : entry-0`, which is the CMS template's name for the slot, not a heading.
+/// **DR does not state the role the same way twice**, so the test reads every place it has been
+/// found, and none of them is the title:
 ///
-/// The neighbouring entry carries a `PathIdSegment` too (`top-text-links--jul-_2__628181`) and is not
-/// a hero: every one of its items is a `link`, which [`wants_tile`] drops, so it is a strip of buttons
-/// rather than a band. It is left to fall away as an empty row.
+/// - the list's `customFields.PathIdSegment` — `drtv-hero-monday-0600_148046` on the television
+///   edition and on the site while it set that field;
+/// - the list's `path` — `/liste/hero-tirsdag-xns2t`, which is what the site switched to on
+///   2026-12-01, the day it stopped setting `PathIdSegment` on the hero altogether;
+/// - the entry's own `customFields.autoCycle` — the seconds DR wants each slide held, which is a
+///   property of a band and of nothing else on the page.
+///
+/// A `hero` inside a longer word is not a hero, so the two names are split into their parts: the
+/// neighbouring strip (`top-text-links--jul-_2__628181`) carries no such part, and a row about
+/// *heroiske kvinder* would not be one either.
 fn is_hero(entry: &api::Entry) -> bool {
-    entry.list.as_ref().is_some_and(|list| {
-        list.custom_fields
-            .get("PathIdSegment")
-            .and_then(|value| value.as_str())
-            .is_some_and(|segment| segment.to_ascii_lowercase().contains("hero"))
-    })
+    let Some(list) = entry.list.as_ref() else {
+        return false;
+    };
+    let slot =
+        |text: &str| text.split(['/', '-', '_']).any(|part| part.eq_ignore_ascii_case("hero"));
+    let declared = list
+        .custom_fields
+        .get("PathIdSegment")
+        .and_then(|value| value.as_str())
+        .unwrap_or_default();
+    slot(declared) || slot(&list.path) || entry.custom_fields.contains_key("autoCycle")
 }
 
 /// Whether an item belongs on a poster shelf. DR mixes editorial entries into a list — `link` rows
@@ -646,12 +657,64 @@ pub fn sized(url: &str, w: u32, h: u32) -> String {
     replace(&out, "Height=", h)
 }
 
+/// The size DR declares for a piece of art, read out of its own resize query: `Width=960&Height=540`.
+///
+/// The pair is what the picture *is*, before any box asks for it — a still is 16:9, a poster 2:3 —
+/// and every other size in this file is that pair scaled to something.
+pub fn declared_size(url: &str) -> Option<(u32, u32)> {
+    fn read(url: &str, key: &str) -> Option<u32> {
+        let at = url.find(key)? + key.len();
+        let rest = &url[at..];
+        let end = rest.find(|c: char| !c.is_ascii_digit()).unwrap_or(rest.len());
+        if end == 0 {
+            return None;
+        }
+        rest[..end].parse().ok()
+    }
+    Some((read(url, "Width=")?, read(url, "Height=")?))
+}
+
+/// The pixels to ask DR for when a box has to *cover* its art rather than show it whole.
+///
+/// DR's image service resizes to **fit**, not to crop: asked for a 2880×800 canvas it answers a
+/// 2880×800 file whose 16:9 photograph is letterboxed inside it, dark bars and all, so a band drawn
+/// from that request had bars where the picture should reach his corners. Ask instead for the
+/// picture's own aspect at the box's width — 960×540 becomes 2880×1620 — and let
+/// [`drtv_ui::widgets::cover_uv`] crop the surplus where it is drawn.
+///
+/// A URL that declares no size falls back to 16:9, which is what every still and `tile` is.
+pub fn cover_pixels(url: &str, width: u32) -> (u32, u32) {
+    let (w, h) = declared_size(url).unwrap_or((16, 9));
+    if w == 0 || h == 0 || width == 0 {
+        return (width.max(1), width.max(1) * 9 / 16);
+    }
+    (width, (width as u64 * h as u64 / w as u64) as u32)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn item(json: &str) -> Item {
         serde_json::from_str(json).expect("fixture")
+    }
+
+    /// DR resizes to *fit* and pads the rest, so the aspect has to be the picture's own. Asking a
+    /// 960×540 still for a 2880×800 band returned a 16:9 photograph with dark bars down each side,
+    /// which is a backdrop that stops two thirds of the way across the window.
+    #[test]
+    fn artwork_is_asked_for_at_its_own_aspect_so_the_cdn_resizes_instead_of_padding() {
+        let still = "https://prod95-static.dr-massive.com/api/shain/v1/dataservice/ResizeImage/$value?Format='png'&Quality=85&EntityType='Item'&EntityId='631637'&Width=960&Height=540&ImageId='82950564'";
+        assert_eq!(declared_size(still), Some((960, 540)));
+        assert_eq!(cover_pixels(still, 2880), (2880, 1620));
+
+        // A poster is 2:3, and a poster behind the band is still asked for as a poster.
+        let poster = "https://example/ResizeImage?Width=640&Height=960";
+        assert_eq!(cover_pixels(poster, 1920), (1920, 2880));
+
+        // No declared size: 16:9, which is what a still and a `tile` are.
+        assert_eq!(cover_pixels("https://example/plain.png", 1600), (1600, 900));
+        assert_eq!(declared_size("https://example/plain.png"), None);
     }
 
     #[test]
@@ -1101,6 +1164,34 @@ mod tests {
         assert_eq!(filled.items.len(), 1);
         assert_eq!(filled.title, "Nye programmer", "the row keeps the page's own heading");
         assert!(!filled.pending);
+    }
+
+    /// **The hero's marker moves.** On 2026-12-01 the site stopped setting `PathIdSegment` on the
+    /// band's list and shipped only `customFields.autoCycle` and a `/liste/hero-tirsdag-xns2t` path,
+    /// so the band was read as a shelf and the page opened on a heading called
+    /// `header : DRH6 : entry-0`. Every place DR has ever stated the role counts; a `hero` inside a
+    /// longer word does not.
+    #[test]
+    fn the_band_is_found_by_any_of_the_marks_dr_has_used_for_it() {
+        let page: api::Page = serde_json::from_str(
+            r#"{"entries":[
+                 {"type":"ListEntry","title":"header : DRH6 : entry-0","template":"DRH6",
+                  "customFields":{"autoCycle":8},
+                  "list":{"id":"717a43de-c95f-4034-9068-349af28f2142","title":"Hero Tirsdag",
+                          "path":"/liste/hero-tirsdag-xns2t","size":12,"customFields":{}}},
+                 {"type":"ListEntry","title":"Heroiske kvinder",
+                  "list":{"id":"111","path":"/liste/heroiske-kvinder","size":4,
+                          "customFields":{"PathIdSegment":"heroiske-kvinder_111"}}},
+                 {"type":"ListEntry","title":"",
+                  "list":{"id":"628181","path":"/liste/top-text-links-jul-2","size":3,
+                          "customFields":{"PathIdSegment":"top-text-links--jul-_2__628181"}}}
+               ]}"#,
+        )
+        .expect("page");
+        let shelves = shelves(&page, &BTreeMap::new());
+        assert!(shelves[0].hero, "the site's band: a cycling entry with a hero path");
+        assert!(!shelves[1].hero, "a row about heroic women is not the band");
+        assert!(!shelves[2].hero, "the link strip is a strip");
     }
 
     /// **A row the edition left out is not a row the viewer lost.** The web composition named

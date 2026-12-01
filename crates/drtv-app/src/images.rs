@@ -3,6 +3,12 @@
 //! DR's CDN resizes server-side, so the cache asks for the pixels a tile will actually draw and then
 //! keeps the decoded texture. Eviction is by insertion order: the app is a browser with one screen
 //! in front at a time, and a texture that scrolled off a shelf five minutes ago is the one to drop.
+//!
+//! **The same photograph at two sizes is two textures.** A key is the URL *and* the pixels asked
+//! for, because a URL is not a size: the hero band drew its own slide at 1920×1080 and then drew the
+//! twelve cards along its bottom at 234×132 from the same address, so whichever asked first decided
+//! how sharp every slide would be — and the cards, drawn after the first slide, always won. Every
+//! slide but the one on screen at load came back as a thumbnail stretched across the band.
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -36,25 +42,35 @@ impl ImageCache {
     }
 
     /// The texture for `url`, if it has arrived. Cheap: a handle clone is an `Arc` bump.
-    pub fn get(&self, url: &str) -> Option<egui::TextureHandle> {
+    pub fn get(&self, url: &str, width: u32, height: u32) -> Option<egui::TextureHandle> {
         if url.is_empty() {
             return None;
         }
-        self.textures.get(url).cloned()
+        self.textures.get(&Self::key(url, width, height)).cloned()
+    }
+
+    /// A URL is an address, not a size: the texture that fills a hero band is not the one under a
+    /// card along its bottom, and both are `ResizeImage` requests to the same path.
+    fn key(url: &str, width: u32, height: u32) -> String {
+        format!("{url}@{width}x{height}")
     }
 
     /// Ask a worker for `url` at the pixels the tile will draw, unless it is already here or on its
     /// way. Called for every visible card every frame, so it must stay a hash lookup.
     pub fn want(&self, workers: &Workers, url: &str, width: u32, height: u32) {
-        if url.is_empty() || self.textures.contains_key(url) || self.dead.borrow().contains(url) {
+        if url.is_empty() {
+            return;
+        }
+        let key = Self::key(url, width, height);
+        if self.textures.contains_key(&key) || self.dead.borrow().contains(&key) {
             return;
         }
         let mut started = self.started.borrow_mut();
-        if started.contains(url) {
+        if started.contains(&key) {
             return;
         }
         if workers.images().send(Cmd::Image { url: url.to_string(), width, height }).is_ok() {
-            started.insert(url.to_string());
+            started.insert(key);
         }
     }
 
@@ -69,18 +85,26 @@ impl ImageCache {
     ) -> impl Fn(&str) -> Option<egui::TextureHandle> + 'a {
         move |url: &str| {
             self.want(workers, url, width, height);
-            self.get(url)
+            self.get(url, width, height)
         }
     }
 
     /// A decoded image from a worker. Uploading is the UI thread's job; that is the only place the
     /// egui context may be touched.
-    pub fn insert(&mut self, ctx: &egui::Context, url: &str, image: egui::ColorImage) {
-        self.started.borrow_mut().remove(url);
-        let name = format!("art:{url}");
+    pub fn insert(
+        &mut self,
+        ctx: &egui::Context,
+        url: &str,
+        width: u32,
+        height: u32,
+        image: egui::ColorImage,
+    ) {
+        let key = Self::key(url, width, height);
+        self.started.borrow_mut().remove(&key);
+        let name = format!("art:{key}");
         let texture = ctx.load_texture(name, image, egui::TextureOptions::LINEAR);
-        self.textures.insert(url.to_string(), texture);
-        self.order.push_back(url.to_string());
+        self.textures.insert(key.clone(), texture);
+        self.order.push_back(key);
         while self.order.len() > self.limit {
             if let Some(evicted) = self.order.pop_front()
                 && self.textures.remove(&evicted).is_some()
@@ -92,11 +116,12 @@ impl ImageCache {
 
     /// A URL that failed stays failed for this session: retrying a 404 on every frame is how a UI
     /// turns into a request storm. The tile draws its placeholder instead.
-    pub fn failed(&mut self, url: &str) {
-        self.started.borrow_mut().remove(url);
-        self.textures.remove(url);
-        self.dead.borrow_mut().insert(url.to_string());
-        tracing::debug!("artwork unavailable: {url}");
+    pub fn failed(&mut self, url: &str, width: u32, height: u32) {
+        let key = Self::key(url, width, height);
+        self.started.borrow_mut().remove(&key);
+        self.textures.remove(&key);
+        self.dead.borrow_mut().insert(key);
+        tracing::debug!("artwork unavailable: {url} at {width}x{height}");
     }
 }
 

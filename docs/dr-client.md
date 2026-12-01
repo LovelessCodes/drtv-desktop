@@ -180,5 +180,39 @@ seasons, videos — goes to the television service where the catalogue lives und
 
 Two properties of the web payload the reader has to survive: it emits `null` where the television
 service omits a key (serde's `default` covers absence, not null — so nulls are stripped before
-parsing), and its hero entry is titled `header : DRH6 : entry-0`, a CMS template name, so the hero is
-identified by `customFields.PathIdSegment` rather than by the entry having no title.
+parsing), and its hero entry is titled `header : DRH6 : entry-0`, a CMS template name — so the hero
+has to be identified by something other than "the entry has no title".
+
+**And the thing that identifies it moves.** Three marks have been seen, and a reader has to accept
+all of them (measured 2026-11-30 and 2026-12-01):
+
+| mark | where | example |
+| --- | --- | --- |
+| `list.customFields.PathIdSegment` | television edition, and the site until 2026-11-30 | `drtv-hero-monday-0600_148046` |
+| `list.path` | the site from 2026-12-01, which stopped setting `PathIdSegment` on the band | `/liste/hero-tirsdag-xns2t` |
+| `customFields.autoCycle`, on the **entry** | the site, both days | `8` — the seconds DR holds each slide |
+
+`autoCycle` is the one that cannot be anything but a band: it is a dwell time, and every other entry
+on the page either is a strip of buttons or a list of tiles that nobody rotates. Match it as a whole
+word — `hero` inside `heroiske` is a heading about heroic women, and `top-text-links--jul-_2__628181`
+is the strip of links, not the band.
+
+## Artwork is resized to fit, not to crop — and never asked by URL alone
+
+Every picture is a `ResizeImage` call with `Width=` and `Height=` in the query, and DR's handler
+**fits the picture inside the box it is given and pads the rest**. Ask a 960×540 still for
+`Width=2880&Height=800` and the answer is a genuine 2880×800 PNG: 1.4 MB of 16:9 photograph
+letterboxed in black, with the bars baked in. Drawn across a detail page's band, that is a backdrop
+which stops two thirds of the way across the window.
+
+So the request is the picture's own aspect scaled to the box's width — `960×540` at 2880 becomes
+`2880×1620` — and the surplus is cropped where it is painted (`cover_uv`). `card::declared_size`
+reads the pair out of the URL, and `card::cover_pixels` does the scale; the pair is only a *default*
+of 16:9 when the URL declares nothing, which is what a still and a `tile` are.
+
+And **a URL is an address, not a size.** `ImageCache` keys a texture by its address *and* the pixels
+it asked for, because the same photograph is legitimately two textures: the hero band draws its slide
+at 1920×1080 and the twelve cards along the band's bottom draw the same addresses at 234×132. Keyed by
+URL alone, whichever asked first decided how sharp every slide would be — and the cards, painted after
+the first slide in the same frame, always won, so every slide but the one already on screen arrived as
+a thumbnail stretched across the band.

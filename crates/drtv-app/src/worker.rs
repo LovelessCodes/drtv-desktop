@@ -96,6 +96,10 @@ pub enum Msg {
     },
     Image {
         url: String,
+        /// Echoed back so the cache can store it under the size it asked for: one URL is several
+        /// textures, and the reply has to say which.
+        width: u32,
+        height: u32,
         result: Result<egui::ColorImage, String>,
     },
     SignIn {
@@ -515,7 +519,7 @@ fn image_command(cmd: Cmd) -> Option<Msg> {
     let Cmd::Image { url, width, height } = cmd else {
         return None;
     };
-    Some(Msg::Image { result: fetch_image(&url, width, height), url })
+    Some(Msg::Image { result: fetch_image(&url, width, height), url, width, height })
 }
 
 fn fetch_image(url: &str, width: u32, height: u32) -> Result<egui::ColorImage, String> {
